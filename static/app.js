@@ -275,9 +275,11 @@ async function init() {
   // Episode navigation: prev/next buttons, slider scrub, and ←/→ arrow keys.
   $("#ep-prev").addEventListener("click", () => stepEpisode(-1));
   $("#ep-next").addEventListener("click", () => stepEpisode(1));
+  let epSliderTimer = null;
   $("#ep-slider").addEventListener("input", (ev) => {
     const ep = state.episodes[parseInt(ev.target.value, 10)];
-    if (ep && ep !== state.episode) selectEpisode(ep);
+    clearTimeout(epSliderTimer);
+    epSliderTimer = setTimeout(() => { if (ep && ep !== state.episode) selectEpisode(ep); }, 150);
   });
   document.addEventListener("keydown", (ev) => {
     // Only when viewing an episode, and not while typing in the search/filter inputs.
@@ -2215,9 +2217,13 @@ function renderDetail(d) {
   renderShardTicks(d.shard_bounds_s || [], md.duration_s || 0);
   renderMeta(md, d);
   renderRollout(md);
-  renderPlots(d.robot);
-  renderCalibration(d.calibration, d.cameras || []);
-  renderAnnotations(d.annotations || [], md.duration_s || 0);
+  // the plots, calibration and language panels build after the cameras have painted (skipped if the user moved on)
+  requestAnimationFrame(() => {
+    if (state.detail !== d) return;
+    renderPlots(d.robot);
+    renderCalibration(d.calibration, d.cameras || []);
+    renderAnnotations(d.annotations || [], md.duration_s || 0);
+  });
 }
 
 // Camera labels read the same across sources: raiden "ego_camera" / webbed "cam_high" -> "ego",
@@ -2296,7 +2302,7 @@ function makeVideoTile(c) {
   const label = camLabel(c.name);
   const video = document.createElement("video");
   video.playsInline = true;
-  video.preload = "auto";
+  video.preload = "metadata";      // header + first frame per tile; the stream loads on play / seek
   video.muted = true;              // required for programmatic play of many tiles
   const ov = tileOverlay();
 
@@ -2422,17 +2428,21 @@ function seekAll(seconds) {
   });
 }
 
+let _scrubTimer = null;
 function onScrub(ev) {
   const dur = timelineDuration();
   if (!dur) return;
-  const wasPlaying = state.playing;
-  if (wasPlaying) stopPlayback();
   const secs = (ev.target.value / 1000) * dur;
-  seekAll(secs);
   updateTransportUI(secs);
   drawAllCursors(secs);
   drawAllTraces(secs);
-  if (wasPlaying) startPlayback();
+  clearTimeout(_scrubTimer);
+  _scrubTimer = setTimeout(() => {
+    const wasPlaying = state.playing;
+    if (wasPlaying) stopPlayback();
+    seekAll(secs);
+    if (wasPlaying) startPlayback();
+  }, 80);
 }
 
 // Per-frame loop while playing: advance scrubber + move plot cursors in lockstep.
@@ -2753,13 +2763,26 @@ function renderPlots(robot) {
     if (sig.dims > 1) block.appendChild(makeLegend(sig.dims, axesInfo));
     wrap.appendChild(block);
 
-    // defer draw so canvases have layout dimensions
-    requestAnimationFrame(() => {
+    whenVisible(wrapC, () => {
       drawSeries(series, t, sig);
-      const c = sizeCanvas(cursor);
-      state.plots.push(c);
+      state.plots.push(sizeCanvas(cursor));
+      drawAllCursors(currentTime());
     });
   });
+}
+
+// Run `fn` once, when `node` is in (or within 300 px of) the viewport: a long plot grid paints incrementally as the
+// user scrolls instead of drawing every canvas up front. Without IntersectionObserver: next frame.
+const PLOT_OBSERVER = ("IntersectionObserver" in window)
+  ? new IntersectionObserver((entries) => entries.forEach((e) => {
+      if (!e.isIntersecting) return;
+      PLOT_OBSERVER.unobserve(e.target);
+      const fn = e.target._onVisible; delete e.target._onVisible; if (fn) fn();
+    }), { rootMargin: "300px" })
+  : null;
+function whenVisible(node, fn) {
+  if (!PLOT_OBSERVER) { requestAnimationFrame(fn); return; }
+  node._onVisible = fn; PLOT_OBSERVER.observe(node);
 }
 
 // Size a canvas to its box (DPR-aware) and return a handle for cursor drawing.
@@ -2865,9 +2888,9 @@ function renderArmGrid(wrap, t, robot, layout, legend) {
           range.textContent = `[${(+sub.min).toFixed(3)}, ${(+sub.max).toFixed(3)}]`;
           legendBox.innerHTML = "";
           if (sub.dims > 1) legendBox.appendChild(makeLegend(sub.dims, info.map((a, k) => ({ ...a, i: k }))));
-          requestAnimationFrame(() => {
+          whenVisible(wrapC, () => {
             drawSeries(series, t, sub);
-            if (!block._cursor) { block._cursor = sizeCanvas(cursor); state.plots.push(block._cursor); }
+            if (!block._cursor) { block._cursor = sizeCanvas(cursor); state.plots.push(block._cursor); drawAllCursors(currentTime()); }
           });
         };
         if (p.raw_key) {
