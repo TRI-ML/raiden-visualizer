@@ -146,8 +146,9 @@ async function api(path) {
     if (kind) loadOverlay.end(kind, performance.now() - t0);
   }
   if (!r.ok) {
-    let msg = `${r.status}`;
-    try { msg = (await r.json()).error || (await r.json()).detail || msg; } catch (_) {}
+    // FastAPI puts the reason in `detail` (a string, or a list for validation errors); only a string is shown
+    let msg = r.status >= 500 ? `server error (${r.status})` : `request failed (${r.status})`;
+    try { const b = await r.json(); const d = b.error || b.detail; if (typeof d === "string" && d) msg = d; } catch (_) {}
     throw new Error(msg);
   }
   return r.json();
@@ -356,7 +357,7 @@ function esc(v) {
 // slow one: both render blank metrics, so a real failure looks like patience.
 function failBadge(msg) {
   const short = String(msg ?? "build failed");
-  return `<span class="cat-badge failed" title="${esc(short)}">⚠ build failed</span>`;
+  return `<span class="cat-fmt cat-ann failed" title="${esc(short)}">build failed</span>`;
 }
 
 // Clip readiness polling. A warmed clip (derived-tier hit) answers in well under a
@@ -539,24 +540,17 @@ async function waitForClip(statusUrl, { stale = () => false, onDecoding = () => 
   }
 }
 
-function annBadge(a) {
-  const map = {
-    yes: ["ann-yes", "✓ annotations"],
-    none: ["ann-none", "no annotations"],
-    unsupported: ["ann-na", "n/a"],
-    unknown: ["ann-na", "annotations ?"],
-  };
-  const [cls, txt] = map[a] || ["ann-na", "annotations ?"];
-  return `<span class="cat-badge ${cls}">${txt}</span>`;
-}
-
 async function renderCatalog() {
   const grid = $("#cat-grid");
   const agg = $("#cat-agg");
-  if (!grid.dataset.init) { grid.innerHTML = `<div class="subtle">Loading datasets…</div>`; grid.dataset.init = "1"; }
+  if (!grid.dataset.init) {
+    grid.innerHTML = `<div class="cat-section">${'<div class="cat-card skeleton"><div class="sk sk-title"></div><div class="sk sk-pills"></div><div class="sk sk-pv"></div><div class="sk sk-metrics"></div></div>'.repeat(6)}</div>`;
+    agg.innerHTML = '<div class="cat-stat skeleton"><div class="sk sk-num"></div><div class="sk sk-lbl"></div></div>'.repeat(4);
+    grid.dataset.init = "1";
+  }
   let data;
   try { data = await api("/api/catalog"); }
-  catch (e) { grid.innerHTML = `<div class="subtle">Failed to load catalog: ${e.message}</div>`; return; }
+  catch (e) { agg.innerHTML = ""; notAvailable(grid, `Could not load the datasets (${e.message}).`); return; }
   if (state.source) return;  // user navigated away while awaiting
   if (ENV === "prod") data.datasets = data.datasets.filter((c) => c.prod !== false);   // dev-only datasets (e.g. yam_sim) leave Prod entirely
 
