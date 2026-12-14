@@ -938,12 +938,26 @@ class RolloutSource(RaidenSource):
         self._sessions_at = 0.0
         self._session_map: dict[tuple[str, str], dict] = {}   # (task, episode) -> {prefix, session, row}
 
-    def _leads(self) -> list[str]:
-        leads = [""]
-        for _ in range(self.depth):
-            leads = [f"{lead}/{d}" if lead else d
-                     for lead in leads for d in s3.list_dirs(f"{self.prefix}/{lead}".rstrip("/"), bucket=self.bucket)]
-        return leads
+    def _tree(self) -> dict[str, dict[str, list[str]]]:
+        """{lead: {task: [rollout, ...]}} of the formal tree. Served through _swr (memo -> derived-tier blob ->
+        inline), so a request pays the listing only when nothing is cached; a stale tree is served while one
+        background thread relists. Listed the old way (one serial LIST per lead per request) eval_rollouts'
+        ~300 lead dirs put /tasks past the 60 s gateway timeout."""
+        return self._swr("rollout_tree_v1", self._build_tree)["leads"]
+
+    def _build_tree(self) -> dict:
+        def ls(path):
+            return s3.list_dirs(f"{self.prefix}/{path}".rstrip("/"), bucket=self.bucket)
+        with ThreadPoolExecutor(max_workers=16) as pool:
+            leads = [""]
+            for _ in range(self.depth):
+                leads = [f"{lead}/{d}" if lead else d
+                         for lead, ds in zip(leads, pool.map(ls, leads)) for d in ds]
+            pairs = [(lead, t) for lead, ts in zip(leads, pool.map(ls, leads)) for t in ts]
+            tree = {lead: {} for lead in leads}
+            for (lead, t), rs in zip(pairs, pool.map(lambda p: ls(f"{p[0]}/{p[1]}"), pairs)):
+                tree[lead][t] = rs
+        return {"leads": tree}
 
     # ---- eval sessions ----
     def _recording_prefix(self, station: str, row: dict) -> str | None:
@@ -974,21 +988,31 @@ class RolloutSource(RaidenSource):
             if time.time() - self._sessions_at < self.SESSIONS_TTL_S:
                 return self._session_map
             out: dict[tuple[str, str], dict] = {}
-            for station in s3.list_dirs(self.sessions_prefix, bucket=self.bucket):
-                for eval_id in s3.list_dirs(f"{self.sessions_prefix}/{station}", bucket=self.bucket):
-                    sess = s3.try_get_json(f"{self.sessions_prefix}/{station}/{eval_id}/eval_session.json", bucket=self.bucket)
-                    if not sess or not sess.get("task"):
-                        continue          # an aborted session leaves only its reset picture behind
-                    for row in sess.get("rollouts") or []:
-                        if row.get("verdict") not in ("success", "failure") or not row.get("run_id"):
-                            continue
-                        prefix = self._recording_prefix(station, row)
-                        if not prefix or s3.try_head(f"{prefix}/metadata.json", bucket=self.bucket) is None:
-                            log.warning("%s: eval %s rollout %s has no recording in S3; skipped", self.id, eval_id, row["run_id"])
-                            continue
-                        parts = prefix.split("/")          # …/<run>_<step>/<task>/rollout_NNNN
-                        episode = self.SEP.join([eval_id, parts[-3], parts[-1]])
-                        out[(sess["task"], episode)] = {"prefix": prefix, "session": sess, "row": row}
+
+            def one_eval(station, eval_id):
+                sess = s3.try_get_json(f"{self.sessions_prefix}/{station}/{eval_id}/eval_session.json", bucket=self.bucket)
+                if not sess or not sess.get("task"):
+                    return {}          # an aborted session leaves only its reset picture behind
+                found = {}
+                for row in sess.get("rollouts") or []:
+                    if row.get("verdict") not in ("success", "failure") or not row.get("run_id"):
+                        continue
+                    prefix = self._recording_prefix(station, row)
+                    if not prefix or s3.try_head(f"{prefix}/metadata.json", bucket=self.bucket) is None:
+                        log.warning("%s: eval %s rollout %s has no recording in S3; skipped", self.id, eval_id, row["run_id"])
+                        continue
+                    parts = prefix.split("/")          # …/<run>_<step>/<task>/rollout_NNNN
+                    episode = self.SEP.join([eval_id, parts[-3], parts[-1]])
+                    found[(sess["task"], episode)] = {"prefix": prefix, "session": sess, "row": row}
+                return found
+
+            # one GET + a HEAD per rollout for every eval: parallel across evals, it was ~hundreds of serial calls
+            with ThreadPoolExecutor(max_workers=16) as pool:
+                stations = s3.list_dirs(self.sessions_prefix, bucket=self.bucket)
+                evals = [(st, ev) for st, evs in zip(stations, pool.map(
+                    lambda st: s3.list_dirs(f"{self.sessions_prefix}/{st}", bucket=self.bucket), stations)) for ev in evs]
+                for found in pool.map(lambda p: one_eval(*p), evals):
+                    out.update(found)
             self._session_map, self._sessions_at = out, time.time()
             return out
 
@@ -1002,12 +1026,12 @@ class RolloutSource(RaidenSource):
 
     # ---- browsing ----
     def list_tasks(self) -> list[str]:
-        formal = {t for lead in self._leads() for t in s3.list_dirs(f"{self.prefix}/{lead}", bucket=self.bucket)}
+        formal = {t for tasks in self._tree().values() for t in tasks}
         return sorted(formal | {task for task, _ in self._sessions()})
 
     def list_episodes(self, task: str) -> list[str]:
         formal = [self.SEP.join(lead.split("/") + [r])
-                  for lead in self._leads() for r in s3.list_dirs(f"{self.prefix}/{lead}/{task}", bucket=self.bucket)]
+                  for lead, tasks in self._tree().items() for r in tasks.get(task, [])]
         return sorted(formal + [ep for t, ep in self._sessions() if t == task])
 
     def _ep_prefix(self, task, episode):

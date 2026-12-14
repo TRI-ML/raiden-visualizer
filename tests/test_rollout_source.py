@@ -103,3 +103,22 @@ def test_eval_session_detail_carries_the_sessions_verdict(monkeypatch, cache_dir
     assert es["eval_id"] == "20261029-221814-d77b" and es["operator"] == "nico" and es["verdict"] == "failure"
     assert d["status"] == "failure" and d["instruction"] == "Place the teabag into the teapot"
     assert src.episode_stat("place_teabag", "20261029-221814-d77b::pi05_teabag_19999::rollout_0021")["status"] == "failure"
+
+
+def test_formal_tree_is_listed_once_and_memoised(monkeypatch, cache_dir):
+    calls = []
+
+    def counting(prefix, bucket=None):
+        calls.append(prefix)
+        return _fake_list_dirs(prefix)
+    monkeypatch.setattr(sources.s3, "list_dirs", counting)
+    src = _src("policy_rollouts")
+    assert src.list_tasks() == ["place_teabag", "toast_bread"]
+    n = len(calls)
+    assert n == 1 + 2 + 3                      # root, two leads, three (lead, task) pairs
+    assert src.list_episodes("place_teabag") == ["cosmos3_toast_15000::rollout_0001", "pi05_teabag_19999::rollout_0002",
+                                                "pi05_teabag_19999::rollout_0009"]
+    assert src.list_episodes("toast_bread") == ["cosmos3_toast_15000::rollout_0001"]
+    assert len(calls) == n                     # browsing the memoised tree lists nothing
+    assert sources.cache.get_json("rollout_tree_v1_policy_rollouts.json")["leads"]["pi05_teabag_19999"] == {
+        "place_teabag": ["rollout_0002", "rollout_0009"]}   # persisted so the next container skips the listing
