@@ -2263,14 +2263,13 @@ def _accessible(src: Source) -> bool:
 def get_sources(specs) -> dict[str, Source]:
     global _SOURCES
     if not _SOURCES:
-        out = {}
-        for s in specs:
-            src = _KINDS[s["kind"]](s)
-            # Sources flagged requires_access only register where readable.
-            if s.get("requires_access") and not _accessible(src):
-                continue
-            out[s["id"]] = src
-        _SOURCES = out
+        srcs = {s["id"]: _KINDS[s["kind"]](s) for s in specs}
+        # Sources flagged requires_access only register where readable; the probes (one LIST each, some to
+        # buckets that refuse us slowly) run in parallel -- serial they held the first request for ~10 s.
+        gated = [s["id"] for s in specs if s.get("requires_access")]
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            ok = dict(zip(gated, pool.map(lambda sid: _accessible(srcs[sid]), gated)))
+        _SOURCES = {sid: src for sid, src in srcs.items() if ok.get(sid, True)}
     return _SOURCES
 
 
