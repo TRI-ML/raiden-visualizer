@@ -344,3 +344,55 @@ def test_catalog_filter_drives_tiles_chart_and_sections(browser, site):
     assert page.locator(".cat-card .cat-arms", has_text="Single arm").count() == 1
     page.evaluate("localStorage.removeItem('rv_emb'); localStorage.removeItem('rv_origin'); localStorage.removeItem('rv_arms')")
     page.close()
+
+
+def _open_held(browser, site, hold_glob, hash_=""):
+    """Open the app with every request matching `hold_glob` held (returned list) and a log of request urls."""
+    page = browser.new_page(viewport={"width": 1400, "height": 900})
+    page.route("**/api/**", _route)
+    held, urls = [], []
+    page.route(hold_glob, lambda route: held.append(route))   # registered last → matched first
+    page.on("request", lambda req: urls.append(req.url))
+    page.goto(f"{site}/index.html{hash_}", wait_until="domcontentloaded")
+    return page, held, urls
+
+
+def test_catalog_skeleton_then_cards_hover_prefetch_and_no_refetch_on_return(browser, site):
+    page, held, urls = _open_held(browser, site, "**/api/catalog")
+    page.wait_for_timeout(400)
+    # loading state: skeleton cards + tiles in the real grid (no "Loading…" line), the centred overlay after 250 ms
+    assert page.locator(".cat-card.skeleton").count() == 6 and page.locator(".cat-stat.skeleton").count() == 4
+    assert page.locator("#load-overlay").is_visible() and page.locator("#load-overlay .lo-word").inner_text() == "Loading"
+    assert len(held) == 1 and "api/sources" in "".join(urls)          # catalog requested alongside /api/sources, not after it
+    held[0].fulfill(status=200, content_type="application/json", body=json.dumps(CATALOG))
+    page.wait_for_selector(".cat-card:not(.skeleton)")
+    assert page.locator(".cat-card.skeleton").count() == 0
+    page.wait_for_selector("#load-overlay", state="hidden")
+    # hovering a card prefetches the dataset page silently
+    page.locator(".cat-card-title", has_text="Demo webbed").hover()
+    page.wait_for_timeout(200)
+    assert sum("/api/sources/demo/overview" in u for u in urls) == 1
+    assert not page.evaluate("document.documentElement.classList.contains('busy')")
+    page.locator(".cat-card-title", has_text="Demo webbed").click()
+    page.wait_for_selector(".ov-task-row")
+    assert sum("/api/sources/demo/overview" in u for u in urls) == 1   # the click joined the prefetch
+    assert page.locator(".ep-crumbs .crumb.link", has_text="All datasets").first.is_visible()
+    page.locator("#overview-view .crumb.link", has_text="All datasets").click()
+    page.wait_for_selector(".cat-card")
+    assert sum(u.endswith("/api/catalog") for u in urls) == 1          # back navigation: served from the session cache
+    page.close()
+
+
+def test_deep_link_loads_the_episode_detail_in_parallel_with_the_episode_list(browser, site):
+    page, held, urls = _open_held(browser, site, "**/tasks/*/episodes", "#demo/kitchen_put_spoon_seg48/chunk_000__episode_000001")
+    page.wait_for_timeout(500)
+    assert len(held) == 1                                                                   # the list is still in flight
+    assert any(u.endswith("/episodes/chunk_000__episode_000001") for u in urls)             # the detail did not wait for it
+    held[0].fulfill(status=200, content_type="application/json",
+                    body=json.dumps({"episodes": ["chunk_000__episode_000001", "chunk_000__episode_000003"], "total": 2, "featured": False}))
+    page.wait_for_selector("#camera-grid .cam-tile")
+    crumbs = page.locator("#episode-view .ep-crumbs").inner_text()
+    assert "All datasets" in crumbs and "Demo webbed" in crumbs and "kitchen_put_spoon_seg48" in crumbs
+    assert page.locator("#camera-grid .cam-label").first.inner_text().startswith("ego")    # cam_high -> ego
+    assert page.locator("#camera-grid .cam-label").nth(1).inner_text().startswith("left wrist")
+    page.close()
