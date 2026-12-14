@@ -188,6 +188,8 @@ function toast(msg) {
 /* ---------------- Sidebar: tasks + episodes ---------------- */
 
 async function init() {
+  initTheme();
+  initEnv();   // before any await: the Dev / Prod segment must not flash on the hosted site while a deep link loads
   try {
     // everything the landing page needs starts now, in parallel with the sources list
     const [h0, h1, h2] = decodeURIComponent(location.hash.slice(1)).split("/");
@@ -229,8 +231,6 @@ async function init() {
   $("#calib-head").addEventListener("click", () => $(".calib-card").classList.toggle("collapsed"));
   $("#brand-home").addEventListener("click", showCatalog);
   document.querySelectorAll(".crumb.link").forEach((c) => c.addEventListener("click", () => (c.dataset.go === "catalog" ? showCatalog() : showOverview())));
-  initTheme();
-  initEnv();
   // Catalog comparison-chart metric toggle (Episodes / Hours / Tasks).
   $("#cat-metric-toggle").addEventListener("click", (ev) => {
     const b = ev.target.closest("button");
@@ -1972,11 +1972,13 @@ async function selectTask(task, autoEpisode = null) {
   $("#task-select").value = task;
   renderTaskHead(task);
   try {
+    state.episodesLoading = true;
     const listP = api(`${apiBase()}/tasks/${encodeURIComponent(task)}/episodes`);
     // a deep-linked episode opens as soon as its detail lands; the (slow on big tasks) list only feeds the sidebar
     // and the pager, which catch up below. An unknown episode fails loud in selectEpisode.
     const detailP = autoEpisode ? selectEpisode(autoEpisode) : null;
     const { episodes, total, featured } = await listP;
+    state.episodesLoading = false;
     state.episodes = episodes;
     state.episodesTotal = total;
     state.episodesFeatured = !!featured;          // a pre-rendered sample; the rest of the task loads on demand
@@ -2045,7 +2047,7 @@ function renderEpisodeList() {
     .filter(({ ep }) => ep.toLowerCase().includes(filter));
   const shown = matched.slice(0, EPISODE_RENDER_CAP);
   // the task's full episode count, not the featured sample's length (a "5" over a 415-episode task read as 5)
-  $("#episode-count").textContent = fmtN(filter ? matched.length : (state.episodesTotal || matched.length));
+  $("#episode-count").textContent = state.episodesLoading && !matched.length ? "…" : fmtN(filter ? matched.length : (state.episodesTotal || matched.length));
   const width = String(Math.max(0, state.episodes.length - 1)).length;
   shown.forEach(({ ep, idx }) => {
     const li = el("li");
@@ -2771,7 +2773,6 @@ function renderPlots(robot) {
     whenVisible(wrapC, () => {
       drawSeries(series, t, sig);
       state.plots.push(sizeCanvas(cursor));
-      drawAllCursors(currentTime());
     });
   });
 }
@@ -2895,7 +2896,7 @@ function renderArmGrid(wrap, t, robot, layout, legend) {
           if (sub.dims > 1) legendBox.appendChild(makeLegend(sub.dims, info.map((a, k) => ({ ...a, i: k }))));
           whenVisible(wrapC, () => {
             drawSeries(series, t, sub);
-            if (!block._cursor) { block._cursor = sizeCanvas(cursor); state.plots.push(block._cursor); drawAllCursors(currentTime()); }
+            if (!block._cursor) { block._cursor = sizeCanvas(cursor); state.plots.push(block._cursor); }
           });
         };
         if (p.raw_key) {
