@@ -794,16 +794,26 @@ class RaidenSource(Source):
 
     def episode_detail(self, task, episode):
         prefix = self._ep_prefix(task, episode)
-        # stray recordings (aborted dagger/test runs) have cameras but no metadata.json: show them without it
-        metadata = (s3.get_json(f"{prefix}/metadata.json", bucket=self.bucket)
+
+        def metadata_json():
+            # stray recordings (aborted dagger/test runs) have cameras but no metadata.json: show them without it
+            return (s3.get_json(f"{prefix}/metadata.json", bucket=self.bucket)
                     if s3.try_head(f"{prefix}/metadata.json", bucket=self.bucket) else {})
 
-        calibration = None
-        if s3.try_head(f"{prefix}/calibration_results.json", bucket=self.bucket):
-            calibration = s3.get_json(f"{prefix}/calibration_results.json", bucket=self.bucket)
+        def calibration_json():
+            return (s3.get_json(f"{prefix}/calibration_results.json", bucket=self.bucket)
+                    if s3.try_head(f"{prefix}/calibration_results.json", bucket=self.bucket) else None)
+
+        # four independent reads (six S3 calls) in parallel: cross-region they were ~1 s serial
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            futs = [pool.submit(f) for f in (
+                metadata_json, calibration_json,
+                lambda: s3.list_files(f"{prefix}/cameras", bucket=self.bucket),
+                lambda: s3.try_head(f"{prefix}/robot_data.npz", bucket=self.bucket))]
+        metadata, calibration, camera_objs, robot_obj = (f.result() for f in futs)
 
         cameras = []
-        for obj in s3.list_files(f"{prefix}/cameras", bucket=self.bucket):
+        for obj in camera_objs:
             if not obj.key.endswith(".svo2"):
                 continue
             name = obj.key.rsplit("/", 1)[-1][: -len(".svo2")]
@@ -817,7 +827,6 @@ class RaidenSource(Source):
 
         robot = None
         ee_traces = None
-        robot_obj = s3.try_head(f"{prefix}/robot_data.npz", bucket=self.bucket)
         if robot_obj:
             # The traces (npz download + FK) are the slow part on a loaded hosted container (seconds to tens of
             # seconds beside a warm; a 60 s gateway timeout then fails the whole episode page), so they live in the
