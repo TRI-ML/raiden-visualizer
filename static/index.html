@@ -140,6 +140,8 @@
 
     <!-- Overview / landing page: dataset-wide summary -->
     <div id="overview-view" class="hidden">
+      <!-- same crumbs row as the episode header: the way back is always the first crumb -->
+      <div class="ep-crumbs"><span class="crumb link" data-go="catalog">All datasets</span></div>
       <header class="ov-header">
         <h1 id="ov-title">Dataset</h1>
         <span id="ov-origin" class="cat-fmt cat-origin" hidden></span>
@@ -232,12 +234,16 @@
     <div id="episode-view" class="hidden">
       <header id="ep-header">
         <div class="ep-heading">
-          <h1 id="ep-instruction">—</h1>
           <div class="ep-crumbs">
+            <span class="crumb link" data-go="catalog">All datasets</span>
+            <span class="crumb-sep">/</span>
+            <span id="ep-dataset" class="crumb link" data-go="overview"></span>
+            <span class="crumb-sep">/</span>
             <span id="ep-task" class="crumb"></span>
             <span class="crumb-sep">/</span>
             <span id="ep-name" class="crumb mono"></span>
           </div>
+          <h1 id="ep-instruction">—</h1>
         </div>
         <div class="ep-nav" id="ep-nav">
           <button id="ep-prev" class="ep-nav-btn" title="Previous episode (←)">◀</button>
@@ -262,7 +268,7 @@
           <div class="transport" id="transport">
             <button id="play-btn" class="play-btn" title="Play / pause">▶</button>
             <div class="scrub-wrap"><div id="lang-track" class="lang-track hidden" title="Language labels"></div><input id="scrubber" class="scrubber" type="range" min="0" max="1000" value="0" step="1" /><div id="shard-ticks" class="shard-ticks hidden"></div></div>
-            <span id="time-label" class="time-label mono">0.0s</span>
+            <span id="time-label" class="time-label mono">0.0 s</span>
             <div id="speed-seg" class="seg speed-seg" role="radiogroup" aria-label="Playback speed" title="Playback speed">
               <button type="button" data-rate="1" class="active">1×</button>
               <button type="button" data-rate="2">2×</button>
