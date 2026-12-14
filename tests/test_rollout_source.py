@@ -20,7 +20,7 @@ KEYS = {
         "success/rollout_0001/metadata.json", "failure/rollout_0003/metadata.json"],
     "tri-yam/policy_rollouts/cosmos3_toast_15000/toast_bread/": ["rollout_0001/metadata.json"],
     "tri-yam/policy_rollouts/cosmos3_toast_15000/place_teabag/": ["rollout_0001/metadata.json"],
-    "tri-yam/eval_rollouts/fe-20261031-105454-7ec4b0/mugs_run0_1000/hang_mugs/": ["rollout_0001/metadata.json"],
+    "tri-yam/eval_rollouts/fe-20261031-105454-7ec4b0/mugs_run0_1000/hang_mugs/": ["rollout_0001/metadata.json", "rollout_0002/metadata.json"],
 }
 
 
@@ -77,6 +77,8 @@ SESSION = {
          "recording_s3": "s3://b/tri-yam/policy_rollouts/pi05_teabag_19999/place_teabag/rollout_0009/"},
         {"run_id": "20261029-170000-dead", "verdict": "failure"},                               # recording deleted
         {"run_id": "20261029-171111-0000", "verdict": None},                                    # unscored: ignored
+        {"run_id": "20261031-110000-c0fe", "verdict": "failure",                                 # a FORMAL rollout
+         "recording_s3": "s3://b/tri-yam/eval_rollouts/fe-20261031-105454-7ec4b0/mugs_run0_1000/hang_mugs/rollout_0001/"},
     ],
 }
 HISTORY = {
@@ -89,11 +91,13 @@ S_TREE = {"tri-yam/eval_sessions": ["taro"], "tri-yam/eval_sessions/taro": ["202
 EXISTING = {  # metadata.json objects that exist (rollout_0030 was deleted)
     "tri-yam/policy_rollouts/pi05_teabag_19999/place_teabag/rollout_0021/metadata.json",
     "tri-yam/policy_rollouts/pi05_teabag_19999/place_teabag/rollout_0009/metadata.json",
+    "tri-yam/eval_rollouts/fe-20261031-105454-7ec4b0/mugs_run0_1000/hang_mugs/rollout_0001/metadata.json",
 }
 
 
 def _eval_src(monkeypatch, cache_dir):
-    monkeypatch.setattr(sources.s3, "list_dirs", lambda prefix, bucket=None: sorted(S_TREE.get(prefix.rstrip("/"), [])))
+    monkeypatch.setattr(sources.s3, "list_dirs", lambda prefix, bucket=None: sorted((TREE | S_TREE).get(prefix.rstrip("/"), [])))
+    monkeypatch.setattr(sources.s3, "list_keys", _fake_list_keys)
     monkeypatch.setattr(sources.s3, "try_get_json", lambda key, bucket=None: (
         SESSION if key.endswith("20261029-221814-d77b/eval_session.json") else HISTORY.get(key)))
     monkeypatch.setattr(sources.s3, "try_head", lambda key, bucket=None: object() if key in EXISTING else None)
@@ -103,7 +107,7 @@ def _eval_src(monkeypatch, cache_dir):
 
 def test_eval_sessions_list_their_saved_rollouts_only(monkeypatch, cache_dir):
     src = _eval_src(monkeypatch, cache_dir)
-    assert src.list_tasks() == ["place_teabag"]          # the aborted session (no eval_session.json) adds nothing
+    assert src.list_tasks() == ["hang_mugs", "place_teabag"]   # the aborted session (no eval_session.json) adds nothing
     eps = src.list_episodes("place_teabag")
     assert eps == ["20261029-221814-d77b::pi05_teabag_19999::rollout_0009", "20261029-221814-d77b::pi05_teabag_19999::rollout_0021"]
     assert src._ep_prefix("place_teabag", eps[1]) == "tri-yam/policy_rollouts/pi05_teabag_19999/place_teabag/rollout_0021"
@@ -111,7 +115,23 @@ def test_eval_sessions_list_their_saved_rollouts_only(monkeypatch, cache_dir):
     assert sources.cache.get_json("evalrec_eval_rollouts_20261029-161924-aa86.json")["recording_s3"].endswith("rollout_0021/")
     # the whole discovery is persisted (restored on a cold container, refreshed in the background)
     saved = sources.cache.get_json("rollout_sessions_v1_eval_rollouts.json")
-    assert sorted(r["episode"] for r in saved["rollouts"]) == eps and "rollouts" not in saved["sessions"]["20261029-221814-d77b"]
+    assert len(saved["rollouts"]) == 3 and "rollouts" not in saved["sessions"]["20261029-221814-d77b"]
+
+
+def test_session_row_on_a_formal_rollout_attaches_instead_of_duplicating(monkeypatch, cache_dir):
+    src = _eval_src(monkeypatch, cache_dir)
+    formal = "fe-20261031-105454-7ec4b0::mugs_run0_1000::rollout_0001"
+    # the row's recording is rollout_0001: one episode carrying the session, not a second one under place_teabag
+    assert src.list_episodes("hang_mugs") == [formal, "fe-20261031-105454-7ec4b0::mugs_run0_1000::rollout_0002"]
+    monkeypatch.setattr(sources.s3, "get_json", lambda key, bucket=None: {"status": "success", "verdict": "failure", "cameras": []})
+    monkeypatch.setattr(sources.s3, "list_files", lambda prefix, bucket=None: [])
+    d = src.episode_detail("hang_mugs", formal)
+    assert d["metadata"]["eval_session"]["run_id"] == "20261031-110000-c0fe" and d["metadata"]["eval_session"]["operator"] == "nico"
+    assert d["status"] == "failure"
+    # a formal rollout without a session row is not a stale-link miss: no sessions rebuild is forced
+    calls = []
+    monkeypatch.setattr(src, "_swr_invalidate", lambda key: calls.append(key))
+    assert src._session_entry("hang_mugs", "fe-20261031-105454-7ec4b0::mugs_run0_1000::rollout_0002") is None and calls == []
 
 
 def test_eval_session_detail_carries_the_sessions_verdict(monkeypatch, cache_dir):

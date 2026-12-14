@@ -936,7 +936,9 @@ class RolloutSource(RaidenSource):
     With `sessions_prefix` the source also lists the rollouts of yam-eval EVAL SESSIONS
     (`<sessions_prefix>/<station>/<eval_id>/eval_session.json`): their recordings live in the Vibe tree and are
     found through the row's `recording_s3` or the vibe History record (`<history_prefix>/<station>/<run_id>/record.json`).
-    They appear as `<eval_id>::<run>_<step>::rollout_NNNN` under the session's task; missing recordings are skipped."""
+    They appear as `<eval_id>::<run>_<step>::rollout_NNNN` under the session's task; missing recordings are skipped.
+    A row whose recording IS one of the formal tree's rollouts (most eval_sessions rows point back into
+    eval_rollouts/fe-*) is not a second episode: its session block is attached to the formal entry instead."""
     SEP = "::"
 
     def __init__(self, spec):
@@ -944,9 +946,6 @@ class RolloutSource(RaidenSource):
         self.depth = int(spec.get("depth", 1))
         self.sessions_prefix = (spec.get("sessions_prefix") or "").strip("/")
         self.history_prefix = (spec.get("history_prefix") or "").strip("/")
-        self._sessions_lock = threading.Lock()
-        self._sessions_at = 0.0
-        self._session_map: dict[tuple[str, str], dict] = {}   # (task, episode) -> {prefix, session, row}
 
     def _tree(self) -> dict[str, dict[str, list[str]]]:
         """{lead: {task: [rollout, ...]}} of the formal tree. Served through _swr (memo -> derived-tier blob ->
@@ -1000,20 +999,24 @@ class RolloutSource(RaidenSource):
             return None
         return m.group(2)
 
+    def _formal(self) -> dict[str, tuple[str, str]]:
+        """{recording prefix: (task, episode)} of every rollout in the formal tree."""
+        return {"/".join([self.prefix, lead, task, r]): (task, self.SEP.join(lead.split("/") + r.split("/")))
+                for lead, tasks in self._tree().items() for task, rs in tasks.items() for r in rs}
+
     def _sessions(self) -> dict[tuple[str, str], dict]:
-        """(task, episode) -> {prefix, session, row} for every saved eval rollout. The discovery (one GET per eval,
-        one HEAD per rollout: ~2,200 calls, 44 s even in parallel) goes through _swr, so it is persisted, restored
-        on a cold container and refreshed in the background; it blocked /tasks inline before (hosted: 504)."""
+        """(task, episode) -> {prefix, session, row} for every saved eval rollout, keyed by the FORMAL episode when
+        the recording is one of the tree's (so it is one episode carrying its session), else by the session id.
+        The discovery (one GET per eval, one HEAD per rollout: ~2,200 calls, 44 s even in parallel) goes through
+        _swr, so it is persisted, restored on a cold container and refreshed in the background; it blocked /tasks
+        inline before (hosted: 504). Re-keyed per call (a few thousand dict entries) so a relisted tree applies."""
         if not self.sessions_prefix:
             return {}
         blob = self._swr("rollout_sessions_v1", self._build_sessions)
-        with self._sessions_lock:
-            if self._sessions_at != blob["built_at"]:
-                self._session_map = {(r["task"], r["episode"]): {"prefix": r["prefix"], "row": r["row"],
-                                                                 "session": blob["sessions"][r["eval_id"]]}
-                                     for r in blob["rollouts"]}
-                self._sessions_at = blob["built_at"]
-            return self._session_map
+        formal = self._formal()
+        return {formal.get(r["prefix"]) or (r["task"], r["episode"]):
+                {"prefix": r["prefix"], "row": r["row"], "session": blob["sessions"][r["eval_id"]]}
+                for r in blob["rollouts"]}
 
     def _build_sessions(self) -> dict:
         ls = lambda path: s3.list_dirs(path, bucket=self.bucket)   # noqa: E731
@@ -1045,8 +1048,8 @@ class RolloutSource(RaidenSource):
 
     def _session_entry(self, task, episode) -> dict | None:
         hit = self._sessions().get((task, episode))
-        if hit is None and self.sessions_prefix and self.SEP in episode:
-            self._swr_invalidate("rollout_sessions_v1")   # a link to a rollout saved since the last refresh
+        if hit is None and self.sessions_prefix and episode not in self.list_episodes(task):
+            self._swr_invalidate("rollout_sessions_v1")   # a link to a session rollout saved since the last refresh
             hit = self._sessions().get((task, episode))
         return hit
 
@@ -1058,7 +1061,7 @@ class RolloutSource(RaidenSource):
     def list_episodes(self, task: str) -> list[str]:
         formal = [self.SEP.join(lead.split("/") + r.split("/"))
                   for lead, tasks in self._tree().items() for r in tasks.get(task, [])]
-        return sorted(formal + [ep for t, ep in self._sessions() if t == task])
+        return sorted({*formal, *(ep for t, ep in self._sessions() if t == task)})
 
     def _ep_prefix(self, task, episode):
         hit = self._session_entry(task, episode) if self.sessions_prefix else None
