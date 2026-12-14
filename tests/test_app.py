@@ -17,6 +17,9 @@ class FakeSource:
     def __init__(self, mp4):
         self._mp4 = mp4
 
+    def list_tasks(self):
+        return [f"task_{i:04d}" for i in range(200)]   # ~2.6 KB of JSON, over the gzip floor
+
     def video_path(self, task, episode, camera, eye):
         return self._mp4
 
@@ -95,3 +98,11 @@ def test_source_featured_warm_route_runs_warm_featured_and_meta(client, monkeypa
         time.sleep(0.05)
     assert st["done"] and st["completed"] == 2 and st["failed"] == 0
     assert calls == [("featured", ("t1",)), ("featured", ("t2",)), ("meta",)]
+
+
+def test_json_is_gzipped_but_media_is_not(client, monkeypatch):
+    monkeypatch.setattr(cache, "remote_url", lambda name: None)
+    r = client.get("/api/sources/s/tasks", headers={"Accept-Encoding": "gzip"})
+    assert r.headers.get("content-encoding") == "gzip" and len(r.json()["tasks"]) == 200
+    r = client.get(URL, headers={"Accept-Encoding": "gzip"})
+    assert r.status_code == 200 and "content-encoding" not in r.headers    # a clip's bytes pass through untouched
