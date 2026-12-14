@@ -134,17 +134,37 @@ const loadOverlay = { active: 0, timer: null, tick: null, t0: 0, kind: null,
 };
 
 // Requests in flight: html.busy (the small spinner after the wordmark) for all; the overlay for tracked kinds.
+// Every GET is memoised for the session (the promise, so concurrent callers share one request and a prefetch is
+// joined, not repeated); a body that is still building / computing is dropped from the cache so polls refetch.
+// `silent` (hover prefetch) skips the busy spinner and the overlay.
 let _inflight = 0;
-async function api(path) {
+const GET_CACHE = new Map();
+function api(path, { silent = false } = {}) {
+  let pr = GET_CACHE.get(path);
+  if (!pr) {
+    pr = fetchJson(path).then((body) => {
+      if (body && (body.building || body.computing || (body.aggregate && body.aggregate.building) || /\/scan(\?|$)/.test(path))) GET_CACHE.delete(path);
+      return body;
+    }, (e) => { GET_CACHE.delete(path); throw e; });
+    pr.settled = false; pr.then(() => { pr.settled = true; }, () => { pr.settled = true; });
+    GET_CACHE.set(path, pr);
+  }
+  return silent || pr.settled ? pr : tracked(path, pr);
+}
+const prefetch = (path) => api(path, { silent: true }).catch(() => {});
+// busy spinner + overlay for as long as THIS caller waits (a prefetch it joins may already be half done)
+async function tracked(path, pr) {
   _inflight++; document.documentElement.classList.add("busy");
   const kind = loadKind(path), t0 = performance.now();
   if (kind) loadOverlay.start(kind);
-  let r;
-  try { r = await fetch(path); }
+  try { return await pr; }
   finally {
     if (--_inflight === 0) document.documentElement.classList.remove("busy");
     if (kind) loadOverlay.end(kind, performance.now() - t0);
   }
+}
+async function fetchJson(path) {
+  const r = await fetch(path);
   if (!r.ok) {
     // FastAPI puts the reason in `detail` (a string, or a list for validation errors); only a string is shown
     let msg = r.status >= 500 ? `server error (${r.status})` : `request failed (${r.status})`;
@@ -169,6 +189,15 @@ function toast(msg) {
 
 async function init() {
   try {
+    // everything the landing page needs starts now, in parallel with the sources list
+    const [h0, h1, h2] = decodeURIComponent(location.hash.slice(1)).split("/");
+    if (!h0) prefetch("/api/catalog");
+    else {
+      const b = `/api/sources/${encodeURIComponent(h0)}`;
+      [`${b}/tasks`, `${b}/overview`, `${b}/stats`].forEach(prefetch);
+      if (h1) prefetch(`${b}/tasks/${encodeURIComponent(h1)}/episodes`);
+      if (h1 && h2) prefetch(`${b}/tasks/${encodeURIComponent(h1)}/episodes/${encodeURIComponent(h2)}`);
+    }
     const { sources } = await api("/api/sources");
     state.sources = sources;
     // Source selector in the sidebar.
@@ -287,6 +316,7 @@ async function selectSource(sid, autoTask = null, autoEpisode = null) {
   // the catalog stays on screen until showOverview() swaps it for the ready overview (no blank main pane)
   $("#source-select").value = sid;
   try {
+    if (!autoEpisode) [`${apiBase()}/overview`, `${apiBase()}/stats`].forEach(prefetch);
     const { tasks } = await api(`${apiBase()}/tasks`);
     const sel = $("#task-select");
     sel.innerHTML = "";
@@ -669,6 +699,8 @@ async function renderCatalog() {
       card.querySelector(".pv-box").insertAdjacentElement("afterend", previewStrip(c.id, c.preview));
     }
     card.addEventListener("click", () => selectSource(c.id));
+    const b = `/api/sources/${encodeURIComponent(c.id)}`;
+    card.addEventListener("pointerenter", () => [`${b}/tasks`, `${b}/overview`, `${b}/stats`].forEach(prefetch), { once: true });
     grid.appendChild(card);
   }
 
@@ -1935,6 +1967,7 @@ async function selectTask(task, autoEpisode = null) {
   $("#task-select").value = task;
   renderTaskHead(task);
   try {
+    if (autoEpisode) prefetch(`${apiBase()}/tasks/${encodeURIComponent(task)}/episodes/${encodeURIComponent(autoEpisode)}`);
     const { episodes, total, featured } = await api(`${apiBase()}/tasks/${encodeURIComponent(task)}/episodes`);
     state.episodes = episodes;
     state.episodesTotal = total;
