@@ -163,3 +163,23 @@ def test_formal_tree_is_listed_once_and_memoised(monkeypatch, cache_dir):
     assert len(calls) == n                     # browsing the memoised tree lists nothing
     assert sources.cache.get_json("rollout_tree_v2_policy_rollouts.json")["leads"]["pi05_teabag_19999"] == {
         "place_teabag": ["failure/rollout_0003", "rollout_0002", "rollout_0009", "success/rollout_0001"]}   # persisted
+
+
+def test_rollout_status_is_the_verdict_not_the_recorder_flag(monkeypatch, cache_dir):
+    monkeypatch.setattr(sources.s3, "list_dirs", _fake_list_dirs)
+    monkeypatch.setattr(sources.s3, "list_keys", _fake_list_keys)
+    monkeypatch.setattr(sources.s3, "try_head", lambda key, bucket=None: (
+        SimpleNamespace(etag="e1", size=1, key=key) if key.endswith("/metadata.json") else None))
+    monkeypatch.setattr(sources.s3, "get_json", lambda key, bucket=None: {"status": "success", "verdict": "failure", "outcome": "failure", "cameras": []})
+    monkeypatch.setattr(sources.s3, "list_files", lambda prefix, bucket=None: [])
+    src = _src("policy_rollouts")
+    ep = "pi05_teabag_19999::rollout_0002"
+    rec = src.episode_stat("place_teabag", ep)
+    assert rec["status"] == "failure" and rec["recording_status"] == "success"
+    d = src.episode_detail("place_teabag", ep)
+    assert d["status"] == "failure" and d["recording_status"] == "success"
+    assert src.episode_facts("place_teabag")[ep]["status"] == "failure"
+    assert src._stat_cache_key("place_teabag", ep).endswith("_v2.json")   # persisted v1 records carried the recorder flag
+    # without a verdict the outcome stands in, then the recorder flag
+    assert src._status({"outcome": "success", "status": "success"}) == "success" and src._status({"status": "success"}) == "success"
+

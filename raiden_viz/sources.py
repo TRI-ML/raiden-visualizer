@@ -737,6 +737,10 @@ class RaidenSource(Source):
     def _ep_prefix(self, task, episode):
         return f"{self.prefix}/{task}/{episode}"
 
+    def _status(self, md: dict) -> str | None:
+        """What `status` means for this source: the recorder's flag here (rollouts override it with the verdict)."""
+        return md.get("status")
+
     def _harvest_map(self) -> dict[str, bool]:
         """{task: is_harvest} for every task dir; re-derived (two metadata reads per task) only when a task's
         episode count changed. Persisted in the derived tier so containers share it."""
@@ -847,7 +851,7 @@ class RaidenSource(Source):
         return {
             "source": self.id, "task": task, "episode": episode,
             "instruction": metadata.get("task_instruction") or metadata.get("task_name"),
-            "status": metadata.get("status"),
+            "status": self._status(metadata), "recording_status": metadata.get("status"),
             "metadata": metadata, "calibration": calibration,
             "cameras": cameras, "robot": robot, "annotations": [],
             "ee_traces": ee_traces,
@@ -920,7 +924,7 @@ class RaidenSource(Source):
             "task": task, "episode": episode,
             "duration_s": md.get("duration_s"), "robot_frames": md.get("robot_frames"),
             "robot_hz": md.get("robot_hz"), "num_cameras": len(md.get("cameras", [])),
-            "status": md.get("status"), "station": md.get("station_name"),
+            "status": self._status(md), "recording_status": md.get("status"), "station": md.get("station_name"),
             "teacher": md.get("teacher_name"), "control": md.get("control"),
             "timestamp": md.get("timestamp"),
             "has_annotations": None,  # raiden has no subtask annotations
@@ -1054,6 +1058,15 @@ class RolloutSource(RaidenSource):
         return hit
 
     # ---- browsing ----
+    def _status(self, md):
+        # the judge's verdict (metadata.verdict / outcome), not the recorder's "recorded fine" flag, which the
+        # list badge showed as "success" on failed rollouts
+        return md.get("verdict") or md.get("outcome") or md.get("status")
+
+    def _stat_cache_key(self, task, episode):
+        key = super()._stat_cache_key(task, episode)
+        return key and key.replace(".json", "_v2.json")    # v2: status is the verdict; persisted v1 records are stale
+
     def list_tasks(self) -> list[str]:
         formal = {t for tasks in self._tree().values() for t in tasks}
         return sorted(formal | {task for task, _ in self._sessions()})
