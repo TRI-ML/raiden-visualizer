@@ -128,11 +128,10 @@ SOURCES = [
     # (raiden_aspire_sim_<Task>_ood/{meta,data,videos}), 100 episodes each for SortUtensils and PlaceTeaBagInTeapot,
     # 30 Hz, AV1, cams top/left_wrist/right_wrist, robot_type yam_bimanual. The 50-episode first cut is the sibling
     # prefix without `v2/`. Another bucket, so it registers only where readable (requires_access); dev-only like yam_sim.
-    # COMMENTED OUT until embodiments.py gets CONVENTIONS["aspire_sim"] + STATE_VECTOR["aspire_sim"] (state/action are
-    # 20-D EE: left/right flange xyz + rot6d + fraction_open; joint_state/joint_action 14-D like yam_sim), which
-    # tests/test_embodiments.py::test_every_configured_source_has_a_convention requires of every listed source.
-    # {"id": "aspire_sim", "arms": 2, "prod": False, "origin": "tri", "embodiments": ["YAM"], "label": "YAM Sim (ASPIRE rig)", "kind": "lerobot",
-    #  "bucket": "scratch-tri-global", "prefix": "sergey-zakharov/raiden-aspire-sim/v2/optimized_home", "requires_access": True},
+    # state/action are 20-D EE (left/right flange xyz + rot6d + fraction_open), joint_state/joint_action 14-D like yam_sim
+    # (embodiments.CONVENTIONS["aspire_sim"]).
+    {"id": "aspire_sim", "arms": 2, "prod": False, "origin": "tri", "embodiments": ["YAM"], "label": "YAM Sim (ASPIRE rig)", "kind": "lerobot",
+     "bucket": "scratch-tri-global", "prefix": "sergey-zakharov/raiden-aspire-sim/v2/optimized_home", "requires_access": True},
     # CAM team bucket (LBM account 682769330988, us-east-1). Its policy trusts our SSO role but not the hosted task
     # roles, so these register only where readable (requires_access). HIW-500: BitRobot's humanoids-in-the-wild
     # set (CC-BY-4.0), one LeRobot v3.0 repo at the prefix root, Unitree G1, 29-D joint state, head + two wrist cams.

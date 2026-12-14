@@ -109,3 +109,11 @@ def test_raiden_7d_vector_is_not_plotted_beside_its_split():
     keys = [(p["label"], p["key"]) for p in emb.layout("policy_rollouts", robot)]
     assert ("left joints", "follower_l_joint_pos_7d") not in keys
     assert keys.count(("left joints", "follower_l_joint_pos")) == 1 and ("left joints", "follower_l_joint_cmd") in keys
+
+
+def test_aspire_sim_flange_layout_splits_position_rotation_gripper():
+    ax = emb.axes("aspire_sim", "l_joint_pos", 10, emb.ASPIRE_NAMES[:10])
+    assert [a["name"] for a in ax[:3]] == ["left_flange_x", "left_flange_y", "left_flange_z"] and ax[0]["unit"] == "m"
+    assert ax[9]["name"] == "left_fraction_open" and ax[9]["unit"] == "0–1"
+    assert [(g["arm"], g["kind"]) for g in emb.groups("aspire_sim", "r_joint_cmd", 10, emb.ASPIRE_NAMES[10:])] == \
+        [("right", "position"), ("right", "rotation"), ("right", "gripper")]

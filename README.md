@@ -33,7 +33,7 @@ a one-line config entry.
 | `agibot_beta` | AgiBot World (beta) | `lerobot` | `geyan/argus/data/agibot_beta_v3ar/<repo>/…` |
 | `habit` | HABIT | `lerobot` | `geyan/argus/data/habit_v3ar/<repo>/…` (dual Franka) |
 | `yam_sim` | YAM Sim (Isaac twin) | `lerobot` | `s3://tri-yam/sim_datasets/<name>/lerobot/{meta,data,videos}` (dev-only; folders without `lerobot/` skipped) |
-| `aspire_sim` | YAM Sim (ASPIRE rig) | `lerobot` | `s3://scratch-tri-global/sergey-zakharov/raiden-aspire-sim/v2/optimized_home/<name>/{meta,data,videos}` (dev-only, access-gated; entry commented out in config.py pending its `embodiments.py` convention) |
+| `aspire_sim` | YAM Sim (ASPIRE rig) | `lerobot` | `s3://scratch-tri-global/sergey-zakharov/raiden-aspire-sim/v2/optimized_home/<name>/{meta,data,videos}` (dev-only, access-gated; 20-D EE state/action + 14-D joint_state/joint_action) |
 | `hiw500` | HIW-500 (Unitree G1) | `lerobot_single` | `robotics-cam-data` bucket (access-gated) |
 | `g1_dex3` | Unitree G1 Dex3 (CAM) | `lerobot` | `robotics-cam-data` bucket (access-gated) |
 | `lbm_real` | LBM (real teleop) | `lbm` | `robotics-manip-lbm/efs/data/tasks/<Task>/…/real/bc/teleop` (access-gated, task allow-list) |
