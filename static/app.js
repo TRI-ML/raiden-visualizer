@@ -324,8 +324,11 @@ async function selectSource(sid, autoTask = null, autoEpisode = null) {
     sel.innerHTML = "";
     tasks.forEach((t) => sel.appendChild(new Option(t, t)));
     const startTask = tasks.includes(autoTask) ? autoTask : tasks[0];
-    if (startTask) await selectTask(startTask, autoEpisode);
+    // the overview renders as soon as its own data lands; the first task's episode list (slow on big tasks) fills the
+    // sidebar when it arrives rather than gating the page
     if (!autoEpisode) showOverview();
+    if (startTask) await selectTask(startTask, autoEpisode);
+    if (!autoEpisode) updateHash();   // now with the task
   } catch (e) {
     toast("Failed to load source: " + e.message);
   }
