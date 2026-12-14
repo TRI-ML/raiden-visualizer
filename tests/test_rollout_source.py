@@ -1,23 +1,35 @@
 """yam-eval policy rollouts: the raiden layout nested under <run>_<step>/<task>/rollout_NNNN (Vibe) and
 <formal_id>/<run>_<step>/<task>/rollout_NNNN (ranked evals)."""
+from types import SimpleNamespace
+
 from raiden_viz import config, sources
 
 TREE = {
     "tri-yam/policy_rollouts": ["pi05_teabag_19999", "cosmos3_toast_15000"],
     "tri-yam/policy_rollouts/pi05_teabag_19999": ["place_teabag"],
     "tri-yam/policy_rollouts/cosmos3_toast_15000": ["toast_bread", "place_teabag"],
-    "tri-yam/policy_rollouts/pi05_teabag_19999/place_teabag": ["rollout_0002", "rollout_0009"],
-    "tri-yam/policy_rollouts/cosmos3_toast_15000/toast_bread": ["rollout_0001"],
-    "tri-yam/policy_rollouts/cosmos3_toast_15000/place_teabag": ["rollout_0001"],
     "tri-yam/eval_rollouts": ["fe-20261031-105454-7ec4b0"],
     "tri-yam/eval_rollouts/fe-20261031-105454-7ec4b0": ["mugs_run0_1000"],
     "tri-yam/eval_rollouts/fe-20261031-105454-7ec4b0/mugs_run0_1000": ["hang_mugs"],
-    "tri-yam/eval_rollouts/fe-20261031-105454-7ec4b0/mugs_run0_1000/hang_mugs": ["rollout_0001"],
+}
+# every object under <lead>/<task>/ (the rollout level is one recursive LIST per pair, filtered to metadata.json);
+# rollout_0049 was aborted (cameras, no metadata.json) and pi05's place_teabag nests {success,failure}/rollout_N
+KEYS = {
+    "tri-yam/policy_rollouts/pi05_teabag_19999/place_teabag/": [
+        "rollout_0002/metadata.json", "rollout_0009/metadata.json", "rollout_0049/cameras/top.svo2",
+        "success/rollout_0001/metadata.json", "failure/rollout_0003/metadata.json"],
+    "tri-yam/policy_rollouts/cosmos3_toast_15000/toast_bread/": ["rollout_0001/metadata.json"],
+    "tri-yam/policy_rollouts/cosmos3_toast_15000/place_teabag/": ["rollout_0001/metadata.json"],
+    "tri-yam/eval_rollouts/fe-20261031-105454-7ec4b0/mugs_run0_1000/hang_mugs/": ["rollout_0001/metadata.json"],
 }
 
 
 def _fake_list_dirs(prefix, bucket=None):
     return sorted(TREE.get(prefix.rstrip("/"), []))
+
+
+def _fake_list_keys(prefix, bucket=None, suffix=None):
+    return [SimpleNamespace(key=prefix + k) for k in KEYS.get(prefix, []) if not suffix or k.endswith(suffix)]
 
 
 def _src(sid):
@@ -27,16 +39,21 @@ def _src(sid):
 
 def test_vibe_rollouts_span_models_per_task(monkeypatch):
     monkeypatch.setattr(sources.s3, "list_dirs", _fake_list_dirs)
+    monkeypatch.setattr(sources.s3, "list_keys", _fake_list_keys)
     src = _src("policy_rollouts")
     assert isinstance(src, sources.RolloutSource) and src.depth == 1
     assert src.list_tasks() == ["place_teabag", "toast_bread"]
     eps = src.list_episodes("place_teabag")
-    assert eps == ["cosmos3_toast_15000::rollout_0001", "pi05_teabag_19999::rollout_0002", "pi05_teabag_19999::rollout_0009"]
-    assert src._ep_prefix("place_teabag", eps[1]) == "tri-yam/policy_rollouts/pi05_teabag_19999/place_teabag/rollout_0002"
+    assert eps == ["cosmos3_toast_15000::rollout_0001", "pi05_teabag_19999::failure::rollout_0003",
+                   "pi05_teabag_19999::rollout_0002", "pi05_teabag_19999::rollout_0009", "pi05_teabag_19999::success::rollout_0001"]
+    assert src._ep_prefix("place_teabag", eps[2]) == "tri-yam/policy_rollouts/pi05_teabag_19999/place_teabag/rollout_0002"
+    # nested {success,failure} dirs are an extra level, not episodes; rollout_0049 (no metadata.json) is not listed
+    assert src._ep_prefix("place_teabag", eps[4]) == "tri-yam/policy_rollouts/pi05_teabag_19999/place_teabag/success/rollout_0001"
 
 
 def test_eval_rollouts_carry_the_eval_id(monkeypatch):
     monkeypatch.setattr(sources.s3, "list_dirs", _fake_list_dirs)
+    monkeypatch.setattr(sources.s3, "list_keys", _fake_list_keys)
     src = _src("eval_rollouts")
     assert src.depth == 2 and src.list_tasks() == ["hang_mugs"]
     ep = src.list_episodes("hang_mugs")[0]
@@ -115,13 +132,14 @@ def test_formal_tree_is_listed_once_and_memoised(monkeypatch, cache_dir):
         calls.append(prefix)
         return _fake_list_dirs(prefix)
     monkeypatch.setattr(sources.s3, "list_dirs", counting)
+    monkeypatch.setattr(sources.s3, "list_keys", lambda prefix, bucket=None, suffix=None: (
+        calls.append(prefix), _fake_list_keys(prefix, suffix=suffix))[1])
     src = _src("policy_rollouts")
     assert src.list_tasks() == ["place_teabag", "toast_bread"]
     n = len(calls)
     assert n == 1 + 2 + 3                      # root, two leads, three (lead, task) pairs
-    assert src.list_episodes("place_teabag") == ["cosmos3_toast_15000::rollout_0001", "pi05_teabag_19999::rollout_0002",
-                                                "pi05_teabag_19999::rollout_0009"]
     assert src.list_episodes("toast_bread") == ["cosmos3_toast_15000::rollout_0001"]
+    assert len(src.list_episodes("place_teabag")) == 5
     assert len(calls) == n                     # browsing the memoised tree lists nothing
-    assert sources.cache.get_json("rollout_tree_v1_policy_rollouts.json")["leads"]["pi05_teabag_19999"] == {
-        "place_teabag": ["rollout_0002", "rollout_0009"]}   # persisted so the next container skips the listing
+    assert sources.cache.get_json("rollout_tree_v2_policy_rollouts.json")["leads"]["pi05_teabag_19999"] == {
+        "place_teabag": ["failure/rollout_0003", "rollout_0002", "rollout_0009", "success/rollout_0001"]}   # persisted

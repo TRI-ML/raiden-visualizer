@@ -953,11 +953,20 @@ class RolloutSource(RaidenSource):
         inline), so a request pays the listing only when nothing is cached; a stale tree is served while one
         background thread relists. Listed the old way (one serial LIST per lead per request) eval_rollouts'
         ~300 lead dirs put /tasks past the 60 s gateway timeout."""
-        return self._swr("rollout_tree_v1", self._build_tree)["leads"]
+        return self._swr("rollout_tree_v2", self._build_tree)["leads"]
 
     def _build_tree(self) -> dict:
+        """Rollouts are the dirs holding a metadata.json under <lead>/<task>/ (one recursive LIST per pair, the
+        same call count as listing dirs): a dir without one (aborted recording) is not an episode, and extra
+        dirs between task and rollout (`<task>/{success,failure}/rollout_N` in some policy_rollouts runs) are
+        kept in the entry ("success/rollout_0001") instead of showing up as episodes themselves."""
         def ls(path):
             return s3.list_dirs(f"{self.prefix}/{path}".rstrip("/"), bucket=self.bucket)
+
+        def rollouts(pair):
+            root = f"{self.prefix}/{pair[0]}/{pair[1]}/"
+            return sorted(o.key[len(root):-len("/metadata.json")]
+                          for o in s3.list_keys(root, bucket=self.bucket, suffix="/metadata.json"))
         with ThreadPoolExecutor(max_workers=16) as pool:
             leads = [""]
             for _ in range(self.depth):
@@ -965,7 +974,7 @@ class RolloutSource(RaidenSource):
                          for lead, ds in zip(leads, pool.map(ls, leads)) for d in ds]
             pairs = [(lead, t) for lead, ts in zip(leads, pool.map(ls, leads)) for t in ts]
             tree = {lead: {} for lead in leads}
-            for (lead, t), rs in zip(pairs, pool.map(lambda p: ls(f"{p[0]}/{p[1]}"), pairs)):
+            for (lead, t), rs in zip(pairs, pool.map(rollouts, pairs)):
                 tree[lead][t] = rs
         return {"leads": tree}
 
@@ -1047,7 +1056,7 @@ class RolloutSource(RaidenSource):
         return sorted(formal | {task for task, _ in self._sessions()})
 
     def list_episodes(self, task: str) -> list[str]:
-        formal = [self.SEP.join(lead.split("/") + [r])
+        formal = [self.SEP.join(lead.split("/") + r.split("/"))
                   for lead, tasks in self._tree().items() for r in tasks.get(task, [])]
         return sorted(formal + [ep for t, ep in self._sessions() if t == task])
 
@@ -1055,8 +1064,8 @@ class RolloutSource(RaidenSource):
         hit = self._session_entry(task, episode) if self.sessions_prefix else None
         if hit:
             return hit["prefix"]
-        *lead, rollout = episode.split(self.SEP)
-        return "/".join([self.prefix, *lead, task, rollout])
+        parts = episode.split(self.SEP)          # <lead…>::[<extra dir>::]rollout_NNNN, depth lead parts
+        return "/".join([self.prefix, *parts[:self.depth], task, *parts[self.depth:]])
 
     def episode_detail(self, task, episode):
         d = super().episode_detail(task, episode)
