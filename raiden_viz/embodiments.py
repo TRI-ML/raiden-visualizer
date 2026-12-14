@@ -346,8 +346,8 @@ def layout(sid: str, robot: dict) -> list[dict] | None:
     Returns None when nothing splits (a dataset with a single undocumented vector)."""
     panels: list[dict] = []
     for key, sig in list(robot.get("signals", {}).items()):
-        if key.endswith("__rpy"):
-            continue
+        if key.endswith("__rpy") or (key.endswith("_7d") and key[:-3] in robot["signals"]):
+            continue        # raiden npz: *_joint_pos_7d duplicates the *_joint_pos / *_gripper_pos split beside it
         gs = groups(sid, key, int(sig.get("dims") or 0), sig.get("names"))
         if len(gs) <= 1 and gs and gs[0]["kind"] == "other":
             return None if len(robot["signals"]) == 1 else panels or None

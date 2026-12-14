@@ -100,3 +100,12 @@ def test_convention_axis_groups_follow_the_plot_split():
     assert [g["title"] for g in we["axis_groups"]] == ["left joints", "left gripper", "right joints", "right gripper"]
     nd = emb.convention("yam_sim")
     assert nd["state"] is None and nd["axis_groups"][0]["axes"][0]["meaning"] == "not documented"
+
+
+def test_raiden_7d_vector_is_not_plotted_beside_its_split():
+    sig = lambda d: {"dims": d, "series": [[0.0] * d]}   # noqa: E731
+    robot = {"signals": {"follower_l_joint_pos_7d": sig(7), "follower_l_joint_pos": sig(6), "follower_l_gripper_pos": sig(1),
+                         "follower_l_joint_cmd": sig(7)}}
+    keys = [(p["label"], p["key"]) for p in emb.layout("policy_rollouts", robot)]
+    assert ("left joints", "follower_l_joint_pos_7d") not in keys
+    assert keys.count(("left joints", "follower_l_joint_pos")) == 1 and ("left joints", "follower_l_joint_cmd") in keys
