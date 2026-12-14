@@ -92,6 +92,9 @@ def test_eval_sessions_list_their_saved_rollouts_only(monkeypatch, cache_dir):
     assert src._ep_prefix("place_teabag", eps[1]) == "tri-yam/policy_rollouts/pi05_teabag_19999/place_teabag/rollout_0021"
     # the History lookup is memoised on disk (a run's recording never moves)
     assert sources.cache.get_json("evalrec_eval_rollouts_20261029-161924-aa86.json")["recording_s3"].endswith("rollout_0021/")
+    # the whole discovery is persisted (restored on a cold container, refreshed in the background)
+    saved = sources.cache.get_json("rollout_sessions_v1_eval_rollouts.json")
+    assert sorted(r["episode"] for r in saved["rollouts"]) == eps and "rollouts" not in saved["sessions"]["20261029-221814-d77b"]
 
 
 def test_eval_session_detail_carries_the_sessions_verdict(monkeypatch, cache_dir):

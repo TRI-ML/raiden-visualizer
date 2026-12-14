@@ -938,7 +938,6 @@ class RolloutSource(RaidenSource):
     found through the row's `recording_s3` or the vibe History record (`<history_prefix>/<station>/<run_id>/record.json`).
     They appear as `<eval_id>::<run>_<step>::rollout_NNNN` under the session's task; missing recordings are skipped."""
     SEP = "::"
-    SESSIONS_TTL_S = 300
 
     def __init__(self, spec):
         super().__init__(spec)
@@ -993,45 +992,52 @@ class RolloutSource(RaidenSource):
         return m.group(2)
 
     def _sessions(self) -> dict[tuple[str, str], dict]:
+        """(task, episode) -> {prefix, session, row} for every saved eval rollout. The discovery (one GET per eval,
+        one HEAD per rollout: ~2,200 calls, 44 s even in parallel) goes through _swr, so it is persisted, restored
+        on a cold container and refreshed in the background; it blocked /tasks inline before (hosted: 504)."""
         if not self.sessions_prefix:
             return {}
+        blob = self._swr("rollout_sessions_v1", self._build_sessions)
         with self._sessions_lock:
-            if time.time() - self._sessions_at < self.SESSIONS_TTL_S:
-                return self._session_map
-            out: dict[tuple[str, str], dict] = {}
+            if self._sessions_at != blob["built_at"]:
+                self._session_map = {(r["task"], r["episode"]): {"prefix": r["prefix"], "row": r["row"],
+                                                                 "session": blob["sessions"][r["eval_id"]]}
+                                     for r in blob["rollouts"]}
+                self._sessions_at = blob["built_at"]
+            return self._session_map
 
-            def one_eval(station, eval_id):
-                sess = s3.try_get_json(f"{self.sessions_prefix}/{station}/{eval_id}/eval_session.json", bucket=self.bucket)
+    def _build_sessions(self) -> dict:
+        ls = lambda path: s3.list_dirs(path, bucket=self.bucket)   # noqa: E731
+        with ThreadPoolExecutor(max_workers=16) as pool:
+            stations = ls(self.sessions_prefix)
+            evals = [(st, ev) for st, evs in zip(stations, pool.map(lambda st: ls(f"{self.sessions_prefix}/{st}"), stations))
+                     for ev in evs]
+            loaded = pool.map(lambda p: s3.try_get_json(f"{self.sessions_prefix}/{p[0]}/{p[1]}/eval_session.json",
+                                                        bucket=self.bucket), evals)
+            sessions, todo = {}, []
+            for (station, eval_id), sess in zip(evals, loaded):
                 if not sess or not sess.get("task"):
-                    return {}          # an aborted session leaves only its reset picture behind
-                found = {}
-                for row in sess.get("rollouts") or []:
-                    if row.get("verdict") not in ("success", "failure") or not row.get("run_id"):
-                        continue
-                    prefix = self._recording_prefix(station, row)
-                    if not prefix or s3.try_head(f"{prefix}/metadata.json", bucket=self.bucket) is None:
-                        log.warning("%s: eval %s rollout %s has no recording in S3; skipped", self.id, eval_id, row["run_id"])
-                        continue
-                    parts = prefix.split("/")          # …/<run>_<step>/<task>/rollout_NNNN
-                    episode = self.SEP.join([eval_id, parts[-3], parts[-1]])
-                    found[(sess["task"], episode)] = {"prefix": prefix, "session": sess, "row": row}
-                return found
+                    continue          # an aborted session leaves only its reset picture behind
+                sessions[eval_id] = {k: v for k, v in sess.items() if k != "rollouts"}
+                todo += [(station, eval_id, sess["task"], row) for row in sess.get("rollouts") or []
+                         if row.get("verdict") in ("success", "failure") and row.get("run_id")]
 
-            # one GET + a HEAD per rollout for every eval: parallel across evals, it was ~hundreds of serial calls
-            with ThreadPoolExecutor(max_workers=16) as pool:
-                stations = s3.list_dirs(self.sessions_prefix, bucket=self.bucket)
-                evals = [(st, ev) for st, evs in zip(stations, pool.map(
-                    lambda st: s3.list_dirs(f"{self.sessions_prefix}/{st}", bucket=self.bucket), stations)) for ev in evs]
-                for found in pool.map(lambda p: one_eval(*p), evals):
-                    out.update(found)
-            self._session_map, self._sessions_at = out, time.time()
-            return out
+            def locate(job):
+                station, eval_id, task, row = job
+                prefix = self._recording_prefix(station, row)
+                if not prefix or s3.try_head(f"{prefix}/metadata.json", bucket=self.bucket) is None:
+                    log.warning("%s: eval %s rollout %s has no recording in S3; skipped", self.id, eval_id, row["run_id"])
+                    return None
+                parts = prefix.split("/")          # …/<run>_<step>/<task>/rollout_NNNN
+                return {"task": task, "episode": self.SEP.join([eval_id, parts[-3], parts[-1]]),
+                        "prefix": prefix, "eval_id": eval_id, "row": row}
+            rollouts = [r for r in pool.map(locate, todo) if r]
+        return {"sessions": sessions, "rollouts": rollouts}
 
     def _session_entry(self, task, episode) -> dict | None:
         hit = self._sessions().get((task, episode))
         if hit is None and self.sessions_prefix and self.SEP in episode:
-            with self._sessions_lock:
-                self._sessions_at = 0.0           # a link to a rollout saved since the last refresh
+            self._swr_invalidate("rollout_sessions_v1")   # a link to a rollout saved since the last refresh
             hit = self._sessions().get((task, episode))
         return hit
 
