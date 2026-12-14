@@ -63,6 +63,9 @@ def cheap_card(spec: dict, src) -> dict:
     return {
         "id": spec["id"], "label": spec["label"], "kind": spec["kind"], "origin": spec.get("origin"),
         "bucket": src.bucket, "prefix": src.prefix,
+        # Counted per source from the listing pass. policy_rollouts and eval_rollouts can hold the same recording
+        # (the ~66 eval-session rows saved under policy_rollouts/): deduping those across sources by metadata
+        # `timestamp` would need every rollout's metadata.json read here (the stats pass is sampled), so it is not done.
         "num_tasks": ov.get("num_tasks"), "num_episodes": ov.get("num_episodes"),
         "stations": ov.get("stations", []),
         # Top tasks belong HERE, not in the deep pass. overview() already counted

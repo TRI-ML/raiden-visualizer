@@ -30,10 +30,12 @@ SOURCES = [
      "split": "harvest"},
     {"id": "yam", "arms": 2, "origin": "open", "embodiments": ["YAM"], "label": "XDOF", "kind": "yam", "bucket": S3_BUCKET,
      "prefix": "yam_raw/2026_03_30_zed", "mcap_name": "output.mcap"},
-    # YAM teleop recorded on the russet station, uploaded from ~/data/raw. Same
-    # raiden .svo2 layout (metadata.json + cameras/*.svo2 + robot_data.npz), so it
-    # uses the raiden adapter.
-    {"id": "yam_russet", "arms": 2, "origin": "tri", "embodiments": ["YAM"], "label": "YAM (russet)", "kind": "raiden", "bucket": S3_BUCKET, "prefix": "yam_datasets/raw"},
+    # YAM teleop recorded on the russet station (Apr-Jun 2026), uploaded from ~/data/raw with 0000-style episode
+    # ids. FROZEN since 2026-07-01 (17 tasks, 1,000 episodes): new teleop lands in tri-yam/raw only. 8 of its tasks
+    # (BlockOnBlockRightArmYAM, PlaceBikeRotorToolOnRotor, Sort_objects_lf, stirpot, ...) are byte-for-byte copies
+    # of the same episodes in the Raiden source (identical metadata timestamps); the other 9 (Baseline*, CMU_DryRun*,
+    # TRIAdversarial1, flip_soup_can_*) exist only here. Same raiden .svo2 layout, so the raiden adapter.
+    {"id": "yam_russet", "arms": 2, "origin": "tri", "embodiments": ["YAM"], "label": "YAM (russet, 2026-04..06 mirror)", "kind": "raiden", "bucket": S3_BUCKET, "prefix": "yam_datasets/raw"},
     # rfm_rl policy ROLLOUTS recorded on russet (rfm_rl_rollout). Identical
     # raiden .svo2 layout (metadata.json + cameras/*.svo2 + robot_data.npz);
     # metadata.json carries an extra rollout_info block that the raiden adapter
@@ -43,15 +45,29 @@ SOURCES = [
     # yam-eval policy rollouts (recorded by the yam-robot vibe daemon, uploaded by the eval console): the raiden
     # layout nested under <run>_<step>/<task>/rollout_NNNN (Vibe) and <formal_id>/<run>_<step>/<task>/rollout_NNNN
     # (ranked evals, yam-eval PR #368); `depth` = dir levels above <task>. metadata.json carries rollout_info,
-    # verdict and the score block (model label, prompt, judge source, station).
+    # verdict and the score block (model label, prompt, judge source, station). 2026-12-13: 28 run dirs, 520
+    # rollout dirs (519 with metadata.json); two under pi05_yam_st_PlaceTeaBagInTeapot_h32_66699_19999/place_teabag/
+    # {success,failure}/rollout_N sit one level too deep for depth 1 and are listed as the bogus episodes "success"
+    # and "failure" instead. Eval-session (ic-*) recordings land mostly in eval_rollouts/fe-*, a few (~66) here.
     {"id": "policy_rollouts", "arms": 2, "origin": "tri", "embodiments": ["YAM"], "label": "Policy rollouts", "kind": "raiden_rollouts",
      "bucket": S3_BUCKET, "prefix": "tri-yam/policy_rollouts", "depth": 1},
-    # Eval rollouts: the ranked-eval tree plus the rollouts of the eval SESSIONS (eval_sessions/<station>/<eval_id>/
-    # eval_session.json), whose recordings sit in the Vibe tree and are found via recording_s3 / the vibe History
-    # record (sources.RolloutSource).
+    # Eval rollouts: the ranked-eval tree (2026-12-13: 30 fe-* sessions, 103 runs, 9 Task Hub tasks, 2,239 rollouts,
+    # every one at depth 2) plus the rollouts of the eval SESSIONS (eval_sessions/<station>/<eval_id>/eval_session.json,
+    # 508 sessions / 2,655 rows), resolved via the row's recording_s3 or the vibe History record (sources.RolloutSource).
+    # Most session rows (~1,800) point back INTO this fe-* tree, so the same recording is listed twice: once as
+    # fe-…::<run>::rollout_N under the CamelCase task and once as <eval_id>::<run>::rollout_N under the snake_case task
+    # (hosted total 4,418 for ~2,300 distinct recordings). ~66 rows point at policy_rollouts/ instead.
     {"id": "eval_rollouts", "arms": 2, "origin": "tri", "embodiments": ["YAM"], "label": "Eval rollouts", "kind": "raiden_rollouts",
      "bucket": S3_BUCKET, "prefix": "tri-yam/eval_rollouts", "depth": 2,
      "sessions_prefix": "tri-yam/eval_sessions", "history_prefix": "tri-yam/vibe_history"},
+    # ASPIRE rollouts: the vibe History sessions that exist ONLY as History recordings (vibe_history.py). The daemon
+    # writes <station>/<session_id>/{record.json, poster.jpg, <camera>.mp4, agentic_trace.jsonl, ...} for every run
+    # (3,613 sessions 2026-12-13); the ~2,830 with a full raiden recording (record.recording_s3) are already the
+    # policy_rollouts / eval_rollouts episodes, so only the 779 without one are listed: 658 ASPIRE System 2 runs
+    # (family_key simbench, GPT-6.2 Astra on the CAP tools, agentic trace) + 121 Vibe runs that never recorded. No
+    # robot_data.npz anywhere here. Tasks from ic_context.target.task (9 Task Hub tasks + Untagged).
+    {"id": "aspire_rollouts", "arms": 2, "prod": False, "origin": "tri", "embodiments": ["YAM"], "label": "ASPIRE rollouts",
+     "kind": "vibe_history", "bucket": S3_BUCKET, "prefix": "tri-yam/vibe_history"},
     # ABC-130k: the full open-source YAM dataset (xdof/Amazon). Same Foxglove-MCAP
     # format as the yam source but with episode.mcap files, newer topic names
     # (/<cam>, -state) and H.265 video — all handled by the yam adapter/decoder.
@@ -116,6 +132,14 @@ SOURCES = [
     # keep only their card) are skipped by list_tasks.
     {"id": "yam_sim", "arms": 2, "prod": False, "origin": "tri", "embodiments": ["YAM"], "label": "YAM Sim (Isaac twin)", "kind": "lerobot",
      "bucket": "tri-yam", "prefix": "sim_datasets", "subdir": "lerobot"},
+    # Sergey's raiden-aspire-sim demos (ASPIRE sim rig, MuJoCo): LeRobot v3.0, one dataset per task folder
+    # (raiden_aspire_sim_<Task>_ood/{meta,data,videos}), 100 episodes each for SortUtensils and PlaceTeaBagInTeapot,
+    # 30 Hz, AV1, cams top/left_wrist/right_wrist, robot_type yam_bimanual. The 50-episode first cut is the sibling
+    # prefix without `v2/`. Another bucket, so it registers only where readable (requires_access); dev-only like yam_sim.
+    # state/action are 20-D EE (left/right flange xyz + rot6d + fraction_open), joint_state/joint_action 14-D like yam_sim
+    # (embodiments.CONVENTIONS["aspire_sim"]).
+    {"id": "aspire_sim", "arms": 2, "prod": False, "origin": "tri", "embodiments": ["YAM"], "label": "YAM Sim (ASPIRE rig)", "kind": "lerobot",
+     "bucket": "scratch-tri-global", "prefix": "sergey-zakharov/raiden-aspire-sim/v2/optimized_home", "requires_access": True},
     # CAM team bucket (LBM account 682769330988, us-east-1). Its policy trusts our SSO role but not the hosted task
     # roles, so these register only where readable (requires_access). HIW-500: BitRobot's humanoids-in-the-wild
     # set (CC-BY-4.0), one LeRobot v3.0 repo at the prefix root, Unitree G1, 29-D joint state, head + two wrist cams.

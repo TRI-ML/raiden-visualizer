@@ -17,6 +17,7 @@ YamMcapSource: <prefix>/<task>/episode_<uuid>/output.mcap  (one Foxglove-protobu
 """
 
 import hashlib
+import importlib
 import io
 import os
 import random
@@ -192,11 +193,11 @@ class Source:
         eps = s3.list_dirs(f"{self.prefix}/{task}", bucket=self.bucket)
         return sorted(eps)
 
-    def featured_episodes(self, task: str) -> list[str]:
+    def featured_episodes(self, task: str, eps: list[str] | None = None) -> list[str]:
         """The task's FEATURED episodes: a stable random sample of config.FEATURED_N (the pick is kept in a small
         JSON so it never changes between restarts and can be pre-rendered), in list order. The whole list when
-        the task is small enough."""
-        eps = self.list_episodes(task)
+        the task is small enough. ``eps`` is the task's listing when the caller already has it."""
+        eps = self.list_episodes(task) if eps is None else eps
         if len(eps) <= config.FEATURED_N:
             return eps
         key = f"featured_{self.id}_{re.sub(r'[^A-Za-z0-9_.-]', '_', task)}.json"
@@ -737,6 +738,10 @@ class RaidenSource(Source):
     def _ep_prefix(self, task, episode):
         return f"{self.prefix}/{task}/{episode}"
 
+    def _status(self, md: dict) -> str | None:
+        """What `status` means for this source: the recorder's flag here (rollouts override it with the verdict)."""
+        return md.get("status")
+
     def _harvest_map(self) -> dict[str, bool]:
         """{task: is_harvest} for every task dir; re-derived (two metadata reads per task) only when a task's
         episode count changed. Persisted in the derived tier so containers share it."""
@@ -746,8 +751,10 @@ class RaidenSource(Source):
             key = f"raiden_split_{re.sub(r'[^A-Za-z0-9_.-]', '_', self.prefix)}.json"
             blob = cache.get_json(key, remote=True) or {}
             out, changed = {}, False
-            for task in s3.list_dirs(self.prefix, bucket=self.bucket):
-                eps = sorted(s3.list_dirs(f"{self.prefix}/{task}", bucket=self.bucket))
+            tasks = s3.list_dirs(self.prefix, bucket=self.bucket)
+            with ThreadPoolExecutor(max_workers=16) as pool:   # one LIST per task, in parallel (was ~45 serial)
+                listings = list(pool.map(lambda t: sorted(s3.list_dirs(f"{self.prefix}/{t}", bucket=self.bucket)), tasks))
+            for task, eps in zip(tasks, listings):
                 hit = blob.get(task)
                 if hit and hit.get("n") == len(eps):
                     out[task] = hit["harvest"]
@@ -794,16 +801,26 @@ class RaidenSource(Source):
 
     def episode_detail(self, task, episode):
         prefix = self._ep_prefix(task, episode)
-        # stray recordings (aborted dagger/test runs) have cameras but no metadata.json: show them without it
-        metadata = (s3.get_json(f"{prefix}/metadata.json", bucket=self.bucket)
+
+        def metadata_json():
+            # stray recordings (aborted dagger/test runs) have cameras but no metadata.json: show them without it
+            return (s3.get_json(f"{prefix}/metadata.json", bucket=self.bucket)
                     if s3.try_head(f"{prefix}/metadata.json", bucket=self.bucket) else {})
 
-        calibration = None
-        if s3.try_head(f"{prefix}/calibration_results.json", bucket=self.bucket):
-            calibration = s3.get_json(f"{prefix}/calibration_results.json", bucket=self.bucket)
+        def calibration_json():
+            return (s3.get_json(f"{prefix}/calibration_results.json", bucket=self.bucket)
+                    if s3.try_head(f"{prefix}/calibration_results.json", bucket=self.bucket) else None)
+
+        # four independent reads (six S3 calls) in parallel: cross-region they were ~1 s serial
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            futs = [pool.submit(f) for f in (
+                metadata_json, calibration_json,
+                lambda: s3.list_files(f"{prefix}/cameras", bucket=self.bucket),
+                lambda: s3.try_head(f"{prefix}/robot_data.npz", bucket=self.bucket))]
+        metadata, calibration, camera_objs, robot_obj = (f.result() for f in futs)
 
         cameras = []
-        for obj in s3.list_files(f"{prefix}/cameras", bucket=self.bucket):
+        for obj in camera_objs:
             if not obj.key.endswith(".svo2"):
                 continue
             name = obj.key.rsplit("/", 1)[-1][: -len(".svo2")]
@@ -817,7 +834,6 @@ class RaidenSource(Source):
 
         robot = None
         ee_traces = None
-        robot_obj = s3.try_head(f"{prefix}/robot_data.npz", bucket=self.bucket)
         if robot_obj:
             # The traces (npz download + FK) are the slow part on a loaded hosted container (seconds to tens of
             # seconds beside a warm; a 60 s gateway timeout then fails the whole episode page), so they live in the
@@ -836,7 +852,7 @@ class RaidenSource(Source):
         return {
             "source": self.id, "task": task, "episode": episode,
             "instruction": metadata.get("task_instruction") or metadata.get("task_name"),
-            "status": metadata.get("status"),
+            "status": self._status(metadata), "recording_status": metadata.get("status"),
             "metadata": metadata, "calibration": calibration,
             "cameras": cameras, "robot": robot, "annotations": [],
             "ee_traces": ee_traces,
@@ -909,7 +925,7 @@ class RaidenSource(Source):
             "task": task, "episode": episode,
             "duration_s": md.get("duration_s"), "robot_frames": md.get("robot_frames"),
             "robot_hz": md.get("robot_hz"), "num_cameras": len(md.get("cameras", [])),
-            "status": md.get("status"), "station": md.get("station_name"),
+            "status": self._status(md), "recording_status": md.get("status"), "station": md.get("station_name"),
             "teacher": md.get("teacher_name"), "control": md.get("control"),
             "timestamp": md.get("timestamp"),
             "has_annotations": None,  # raiden has no subtask annotations
@@ -925,25 +941,46 @@ class RolloutSource(RaidenSource):
     With `sessions_prefix` the source also lists the rollouts of yam-eval EVAL SESSIONS
     (`<sessions_prefix>/<station>/<eval_id>/eval_session.json`): their recordings live in the Vibe tree and are
     found through the row's `recording_s3` or the vibe History record (`<history_prefix>/<station>/<run_id>/record.json`).
-    They appear as `<eval_id>::<run>_<step>::rollout_NNNN` under the session's task; missing recordings are skipped."""
+    They appear as `<eval_id>::<run>_<step>::rollout_NNNN` under the session's task; missing recordings are skipped.
+    A row whose recording IS one of the formal tree's rollouts (most eval_sessions rows point back into
+    eval_rollouts/fe-*) is not a second episode: its session block is attached to the formal entry instead."""
     SEP = "::"
-    SESSIONS_TTL_S = 300
 
     def __init__(self, spec):
         super().__init__(spec)
         self.depth = int(spec.get("depth", 1))
         self.sessions_prefix = (spec.get("sessions_prefix") or "").strip("/")
         self.history_prefix = (spec.get("history_prefix") or "").strip("/")
-        self._sessions_lock = threading.Lock()
-        self._sessions_at = 0.0
-        self._session_map: dict[tuple[str, str], dict] = {}   # (task, episode) -> {prefix, session, row}
 
-    def _leads(self) -> list[str]:
-        leads = [""]
-        for _ in range(self.depth):
-            leads = [f"{lead}/{d}" if lead else d
-                     for lead in leads for d in s3.list_dirs(f"{self.prefix}/{lead}".rstrip("/"), bucket=self.bucket)]
-        return leads
+    def _tree(self) -> dict[str, dict[str, list[str]]]:
+        """{lead: {task: [rollout, ...]}} of the formal tree. Served through _swr (memo -> derived-tier blob ->
+        inline), so a request pays the listing only when nothing is cached; a stale tree is served while one
+        background thread relists. Listed the old way (one serial LIST per lead per request) eval_rollouts'
+        ~300 lead dirs put /tasks past the 60 s gateway timeout."""
+        return self._swr("rollout_tree_v2", self._build_tree)["leads"]
+
+    def _build_tree(self) -> dict:
+        """Rollouts are the dirs holding a metadata.json under <lead>/<task>/ (one recursive LIST per pair, the
+        same call count as listing dirs): a dir without one (aborted recording) is not an episode, and extra
+        dirs between task and rollout (`<task>/{success,failure}/rollout_N` in some policy_rollouts runs) are
+        kept in the entry ("success/rollout_0001") instead of showing up as episodes themselves."""
+        def ls(path):
+            return s3.list_dirs(f"{self.prefix}/{path}".rstrip("/"), bucket=self.bucket)
+
+        def rollouts(pair):
+            root = f"{self.prefix}/{pair[0]}/{pair[1]}/"
+            return sorted(o.key[len(root):-len("/metadata.json")]
+                          for o in s3.list_keys(root, bucket=self.bucket, suffix="/metadata.json"))
+        with ThreadPoolExecutor(max_workers=16) as pool:
+            leads = [""]
+            for _ in range(self.depth):
+                leads = [f"{lead}/{d}" if lead else d
+                         for lead, ds in zip(leads, pool.map(ls, leads)) for d in ds]
+            pairs = [(lead, t) for lead, ts in zip(leads, pool.map(ls, leads)) for t in ts]
+            tree = {lead: {} for lead in leads}
+            for (lead, t), rs in zip(pairs, pool.map(rollouts, pairs)):
+                tree[lead][t] = rs
+        return {"leads": tree}
 
     # ---- eval sessions ----
     def _recording_prefix(self, station: str, row: dict) -> str | None:
@@ -967,55 +1004,85 @@ class RolloutSource(RaidenSource):
             return None
         return m.group(2)
 
+    def _formal(self) -> dict[str, tuple[str, str]]:
+        """{recording prefix: (task, episode)} of every rollout in the formal tree."""
+        return {"/".join([self.prefix, lead, task, r]): (task, self.SEP.join(lead.split("/") + r.split("/")))
+                for lead, tasks in self._tree().items() for task, rs in tasks.items() for r in rs}
+
     def _sessions(self) -> dict[tuple[str, str], dict]:
+        """(task, episode) -> {prefix, session, row} for every saved eval rollout, keyed by the FORMAL episode when
+        the recording is one of the tree's (so it is one episode carrying its session), else by the session id.
+        The discovery (one GET per eval, one HEAD per rollout: ~2,200 calls, 44 s even in parallel) goes through
+        _swr, so it is persisted, restored on a cold container and refreshed in the background; it blocked /tasks
+        inline before (hosted: 504). Re-keyed per call (a few thousand dict entries) so a relisted tree applies."""
         if not self.sessions_prefix:
             return {}
-        with self._sessions_lock:
-            if time.time() - self._sessions_at < self.SESSIONS_TTL_S:
-                return self._session_map
-            out: dict[tuple[str, str], dict] = {}
-            for station in s3.list_dirs(self.sessions_prefix, bucket=self.bucket):
-                for eval_id in s3.list_dirs(f"{self.sessions_prefix}/{station}", bucket=self.bucket):
-                    sess = s3.try_get_json(f"{self.sessions_prefix}/{station}/{eval_id}/eval_session.json", bucket=self.bucket)
-                    if not sess or not sess.get("task"):
-                        continue          # an aborted session leaves only its reset picture behind
-                    for row in sess.get("rollouts") or []:
-                        if row.get("verdict") not in ("success", "failure") or not row.get("run_id"):
-                            continue
-                        prefix = self._recording_prefix(station, row)
-                        if not prefix or s3.try_head(f"{prefix}/metadata.json", bucket=self.bucket) is None:
-                            log.warning("%s: eval %s rollout %s has no recording in S3; skipped", self.id, eval_id, row["run_id"])
-                            continue
-                        parts = prefix.split("/")          # …/<run>_<step>/<task>/rollout_NNNN
-                        episode = self.SEP.join([eval_id, parts[-3], parts[-1]])
-                        out[(sess["task"], episode)] = {"prefix": prefix, "session": sess, "row": row}
-            self._session_map, self._sessions_at = out, time.time()
-            return out
+        blob = self._swr("rollout_sessions_v1", self._build_sessions)
+        formal = self._formal()
+        return {formal.get(r["prefix"]) or (r["task"], r["episode"]):
+                {"prefix": r["prefix"], "row": r["row"], "session": blob["sessions"][r["eval_id"]]}
+                for r in blob["rollouts"]}
+
+    def _build_sessions(self) -> dict:
+        ls = lambda path: s3.list_dirs(path, bucket=self.bucket)   # noqa: E731
+        with ThreadPoolExecutor(max_workers=16) as pool:
+            stations = ls(self.sessions_prefix)
+            evals = [(st, ev) for st, evs in zip(stations, pool.map(lambda st: ls(f"{self.sessions_prefix}/{st}"), stations))
+                     for ev in evs]
+            loaded = pool.map(lambda p: s3.try_get_json(f"{self.sessions_prefix}/{p[0]}/{p[1]}/eval_session.json",
+                                                        bucket=self.bucket), evals)
+            sessions, todo = {}, []
+            for (station, eval_id), sess in zip(evals, loaded):
+                if not sess or not sess.get("task"):
+                    continue          # an aborted session leaves only its reset picture behind
+                sessions[eval_id] = {k: v for k, v in sess.items() if k != "rollouts"}
+                todo += [(station, eval_id, sess["task"], row) for row in sess.get("rollouts") or []
+                         if row.get("verdict") in ("success", "failure") and row.get("run_id")]
+
+            def locate(job):
+                station, eval_id, task, row = job
+                prefix = self._recording_prefix(station, row)
+                if not prefix or s3.try_head(f"{prefix}/metadata.json", bucket=self.bucket) is None:
+                    log.warning("%s: eval %s rollout %s has no recording in S3; skipped", self.id, eval_id, row["run_id"])
+                    return None
+                parts = prefix.split("/")          # …/<run>_<step>/<task>/rollout_NNNN
+                return {"task": task, "episode": self.SEP.join([eval_id, parts[-3], parts[-1]]),
+                        "prefix": prefix, "eval_id": eval_id, "row": row}
+            rollouts = [r for r in pool.map(locate, todo) if r]
+        return {"sessions": sessions, "rollouts": rollouts}
 
     def _session_entry(self, task, episode) -> dict | None:
         hit = self._sessions().get((task, episode))
-        if hit is None and self.sessions_prefix and self.SEP in episode:
-            with self._sessions_lock:
-                self._sessions_at = 0.0           # a link to a rollout saved since the last refresh
+        if hit is None and self.sessions_prefix and episode not in self.list_episodes(task):
+            self._swr_invalidate("rollout_sessions_v1")   # a link to a session rollout saved since the last refresh
             hit = self._sessions().get((task, episode))
         return hit
 
     # ---- browsing ----
+    def _status(self, md):
+        # the judge's verdict (metadata.verdict / outcome), not the recorder's "recorded fine" flag, which the
+        # list badge showed as "success" on failed rollouts
+        return md.get("verdict") or md.get("outcome") or md.get("status")
+
+    def _stat_cache_key(self, task, episode):
+        key = super()._stat_cache_key(task, episode)
+        return key and key.replace(".json", "_v2.json")    # v2: status is the verdict; persisted v1 records are stale
+
     def list_tasks(self) -> list[str]:
-        formal = {t for lead in self._leads() for t in s3.list_dirs(f"{self.prefix}/{lead}", bucket=self.bucket)}
+        formal = {t for tasks in self._tree().values() for t in tasks}
         return sorted(formal | {task for task, _ in self._sessions()})
 
     def list_episodes(self, task: str) -> list[str]:
-        formal = [self.SEP.join(lead.split("/") + [r])
-                  for lead in self._leads() for r in s3.list_dirs(f"{self.prefix}/{lead}/{task}", bucket=self.bucket)]
-        return sorted(formal + [ep for t, ep in self._sessions() if t == task])
+        formal = [self.SEP.join(lead.split("/") + r.split("/"))
+                  for lead, tasks in self._tree().items() for r in tasks.get(task, [])]
+        return sorted({*formal, *(ep for t, ep in self._sessions() if t == task)})
 
     def _ep_prefix(self, task, episode):
         hit = self._session_entry(task, episode) if self.sessions_prefix else None
         if hit:
             return hit["prefix"]
-        *lead, rollout = episode.split(self.SEP)
-        return "/".join([self.prefix, *lead, task, rollout])
+        parts = episode.split(self.SEP)          # <lead…>::[<extra dir>::]rollout_NNNN, depth lead parts
+        return "/".join([self.prefix, *parts[:self.depth], task, *parts[self.depth:]])
 
     def episode_detail(self, task, episode):
         d = super().episode_detail(task, episode)
@@ -2211,7 +2278,8 @@ class LbmSource(Source):
                 "has_annotations": False, "n_annotations": 0, "robot_type": "dual_franka_panda"}
 
 _KINDS = {"raiden": RaidenSource, "raiden_rollouts": RolloutSource, "yam": YamMcapSource, "lerobot": LeRobotSource,
-          "lerobot_single": LeRobotSingleRootSource, "webbed": WebbedSource, "lbm": LbmSource}
+          "lerobot_single": LeRobotSingleRootSource, "webbed": WebbedSource, "lbm": LbmSource,
+          "vibe_history": lambda spec: importlib.import_module(".vibe_history", __package__).VibeHistorySource(spec)}  # lazy: it subclasses Source
 _SOURCES: dict[str, Source] = {}
 
 
@@ -2228,14 +2296,13 @@ def _accessible(src: Source) -> bool:
 def get_sources(specs) -> dict[str, Source]:
     global _SOURCES
     if not _SOURCES:
-        out = {}
-        for s in specs:
-            src = _KINDS[s["kind"]](s)
-            # Sources flagged requires_access only register where readable.
-            if s.get("requires_access") and not _accessible(src):
-                continue
-            out[s["id"]] = src
-        _SOURCES = out
+        srcs = {s["id"]: _KINDS[s["kind"]](s) for s in specs}
+        # Sources flagged requires_access only register where readable; the probes (one LIST each, some to
+        # buckets that refuse us slowly) run in parallel -- serial they held the first request for ~10 s.
+        gated = [s["id"] for s in specs if s.get("requires_access")]
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            ok = dict(zip(gated, pool.map(lambda sid: _accessible(srcs[sid]), gated)))
+        _SOURCES = {sid: src for sid, src in srcs.items() if ok.get(sid, True)}
     return _SOURCES
 
 

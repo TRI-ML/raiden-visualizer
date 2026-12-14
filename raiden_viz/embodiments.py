@@ -147,6 +147,17 @@ _YAM_SIM = _conv(
     state=None, action=None, frame=None, rotation=None, gripper=None, rate="30 Hz",
     docs=["tri-yam sim_datasets lerobot meta/info.json"])
 
+_ASPIRE_SIM = _conv(
+    "Each step stores both arms' flange poses and gripper openings (20 values); the 14 joint angles and joint targets are stored alongside.",
+    state="per arm: flange position xyz, orientation as 6 values, gripper opening; joint_state carries six joints + gripper per arm",
+    action="pose targets in the same 20-value layout; joint_action the matching 14 joint targets",
+    frame=None, rotation="6D (rot6d_0..5; row/column convention not documented)", gripper="0 closed … 1 open",
+    rate="30 Hz", docs=["raiden-aspire-sim meta/info.json (features.observation.state.names)"])
+_ASPIRE_ROLLOUTS = _conv(
+    "History sessions keep the camera clips and the run record only; no robot state or action stream is stored.",
+    state=None, action=None, frame=None, rotation=None, gripper=None, rate=None,
+    docs=["yam-robot vibe daemon History record (record.json)"])
+
 _G1 = _conv(
     "Each step stores the humanoid's joint angles under the repo's own per-joint names; the layout is not verified.",
     state="joint angles named per joint (arms and hands, or legs, waist and arms, depending on the repo)", action=None,
@@ -165,6 +176,7 @@ CONVENTIONS = {
     "droid": _V3AR_DROID, "realomni": _V3AR_REALOMNI, "habit": _V3AR_HABIT,
     "agibot26": _V3AR_AGIBOT, "agibot_beta": _V3AR_AGIBOT,
     "webbed": _WEBBED, "worldengine": _WORLDENGINE, "molmoact2_yam": _MOLMO, "yam_sim": _YAM_SIM,
+    "aspire_sim": _ASPIRE_SIM, "aspire_rollouts": _ASPIRE_ROLLOUTS,
     "hiw500": _G1, "g1_dex3": _G1,
     "lbm_real": _LBM, "lbm_bikerotor": _LBM,
 }
@@ -175,6 +187,7 @@ _UNDOCUMENTED = _conv("The state convention of this dataset is not documented.",
 REALOMNI_NAMES = [f"{a}_{n}" for a in ("left", "right") for n in ("tcp_x", "tcp_y", "tcp_z", *[f"rot6d_{k}" for k in range(6)], "fraction_open")]
 WE_NAMES = [f"{a}_{n}" for a in ("left", "right") for n in (*WE_JOINT_NAMES, "gripper")]
 MOLMO_NAMES = [f"{a}_{n}" for a in ("left", "right") for n in (*[f"joint_{k}.pos" for k in range(6)], "gripper.pos")]
+ASPIRE_NAMES = [f"{a}_{n}" for a in ("left", "right") for n in ("flange_x", "flange_y", "flange_z", *[f"rot6d_{k}" for k in range(6)], "fraction_open")]
 LBM_NAMES = [f"{a}_{n}" for a in ("left", "right") for n in ("x", "y", "z", *[f"rot6d_{k}" for k in range(6)], "gripper_width")]
 STATE_VECTOR = {
     **{s: [("follower_l_joint_pos_7d", 7, None), ("follower_r_joint_pos_7d", 7, None)] for s in ("raiden", "raiden2", "yam_russet", "policy_rollouts", "eval_rollouts")},
@@ -185,6 +198,8 @@ STATE_VECTOR = {
     "worldengine": [("l_joint_pos", 6, WE_NAMES[:6]), ("l_gripper_pos", 1, None), ("r_joint_pos", 6, WE_NAMES[7:13]), ("r_gripper_pos", 1, None)],
     "molmoact2_yam": [("l_joint_pos", 6, MOLMO_NAMES[:6]), ("l_gripper_pos", 1, None), ("r_joint_pos", 6, MOLMO_NAMES[7:13]), ("r_gripper_pos", 1, None)],
     "yam_sim": [("joint_pos", 14, None)],
+    "aspire_sim": [("l_joint_pos", 10, ASPIRE_NAMES[:10]), ("r_joint_pos", 10, ASPIRE_NAMES[10:])],
+    "aspire_rollouts": [],       # no state & action (see _ASPIRE_ROLLOUTS)
     "hiw500": [("joint_pos", 29, None)], "g1_dex3": [("joint_pos", 28, None)],
     **{s: [("action", 20, LBM_NAMES)] for s in ("lbm_real", "lbm_bikerotor")},
 }
@@ -256,9 +271,9 @@ def axes(sid: str, key: str, dims: int, names: list | None = None) -> list[dict]
         out = _tcp_block(0, "left") + [_grip(9, "left")] + _tcp_block(10, "right") + [_grip(19, "right")]
     elif c is _V3AR_AGIBOT and dims == 20:
         out = _tcp_block(0, "left", rot_rows=False) + _tcp_block(9, "right", rot_rows=False) + [_grip(18, "left", "grip"), _grip(19, "right", "grip")]
-    elif c is _V3AR_REALOMNI and names and len(names) == dims:
-        out = [_ax(i, n, f"{n.replace('_', ' ')} ({M if 'tcp' in n else FRAC if 'open' in n else 'rot6d'})",
-                   M if "tcp" in n else FRAC if "open" in n else "") for i, n in enumerate(names)]
+    elif c in (_V3AR_REALOMNI, _ASPIRE_SIM) and names and len(names) == dims:
+        out = [_ax(i, n, f"{n.replace('_', ' ')} ({M if 'tcp' in n or 'flange' in n else FRAC if 'open' in n else 'rot6d'})",
+                   M if "tcp" in n or "flange" in n else FRAC if "open" in n else "") for i, n in enumerate(names)]
     elif c in (_RAIDEN, _ABC, _WORLDENGINE, _MOLMO, _YAM_SIM):
         out = _yam_signal(key, dims, names if c is not _YAM_SIM else None)
     if out is None:
@@ -285,7 +300,7 @@ ROWS = ("position", "rotation", "gripper", "joints", "other")
 
 def _kind(a: dict) -> str:
     n, m = a["name"].lower(), a["meaning"].lower()
-    if "tcp_" in n or "tcp position" in m:
+    if "tcp_" in n or "flange_" in n or "tcp position" in m:
         return "position"
     if "rot6d" in n or "rot6d" in m:
         return "rotation"
@@ -346,8 +361,8 @@ def layout(sid: str, robot: dict) -> list[dict] | None:
     Returns None when nothing splits (a dataset with a single undocumented vector)."""
     panels: list[dict] = []
     for key, sig in list(robot.get("signals", {}).items()):
-        if key.endswith("__rpy"):
-            continue
+        if key.endswith("__rpy") or (key.endswith("_7d") and key[:-3] in robot["signals"]):
+            continue        # raiden npz: *_joint_pos_7d duplicates the *_joint_pos / *_gripper_pos split beside it
         gs = groups(sid, key, int(sig.get("dims") or 0), sig.get("names"))
         if len(gs) <= 1 and gs and gs[0]["kind"] == "other":
             return None if len(robot["signals"]) == 1 else panels or None

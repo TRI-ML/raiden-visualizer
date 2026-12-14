@@ -14,23 +14,43 @@ The viewer speaks to multiple **sources** (each an S3 root in a known layout),
 handled by a per-format adapter. Adding another dataset in a supported layout is
 a one-line config entry.
 
-| Source | Label | Format | Layout |
+| Source | Label | Kind | Layout |
 | --- | --- | --- | --- |
-| `raiden` | Raiden | ZED `.svo2` | `<prefix>/<task>/<episode>/{metadata.json, cameras/*.svo2, robot_data.npz}` |
-| `yam` | XDOF | Foxglove MCAP | `<prefix>/<task>/<episode>/output.mcap` |
-| `yam_russet` | YAM (russet) | ZED `.svo2` | raiden layout (russet-recorded teleop) |
-| `rollouts` | Raiden Rollouts | ZED `.svo2` | raiden layout + `rollout_info` in metadata (policy rollouts) |
-| `abc130k` | ABC-130k (train) | MCAP | `<prefix>/<task>/<episode>/episode.mcap` |
-| `abc130k_val` | ABC-130k (val) | MCAP | ABC-130k val split |
-| `worldengine` | WorldEngine | LeRobot v3.0 | `<prefix>/<task>/{meta,data,videos}` (one dataset per task folder) |
-| `molmoact2_yam` | MolmoAct2 Bimanual YAM | LeRobot v3.0 | `<prefix>/{meta,data,videos}` (single dataset, grouped by internal task) |
-| `webbed` | YAM webbed (UW, Ge) | AnyData "webbed" tar shards | `<prefix>/<name>_seg48/split_all__IKDLA_48/{split_all.json, metadata_shared.json, chunk_*/episode_*/<camera>/<start>_<end>.tar}` (22 UW datasets, one task each) |
-| `yam_sim` | YAM Sim (Isaac twin) | LeRobot v3.0 | `s3://tri-yam/sim_datasets/<name>/lerobot/{meta,data,videos}` (raiden_sim2real scripted-expert datasets; H.264, one episode per video file) |
+| `raiden` | Raiden | `raiden` | `tri-yam/raw/<task>/<episode>/{metadata.json, cameras/*.svo2, robot_data.npz}`, legacy tasks only (`split: legacy`) |
+| `raiden2` | Raiden 2.0 | `raiden` | same prefix, the Task Hub harvest tasks collected through the yam-eval console (`split: harvest`, `sources.is_harvest_task`) |
+| `yam` | XDOF | `yam` | `yam_raw/2026_03_30_zed/<task>/<episode>/output.mcap` |
+| `yam_russet` | YAM (russet, 2026-04..06 mirror) | `raiden` | `yam_datasets/raw`, frozen 2026-07-01; 8 of 17 tasks duplicate Raiden episodes |
+| `policy_rollouts` | Policy rollouts | `raiden_rollouts` | `tri-yam/policy_rollouts/<run>_<step>/<task>/rollout_NNNN` (depth 1), yam-eval Vibe rollouts |
+| `eval_rollouts` | Eval rollouts | `raiden_rollouts` | `tri-yam/eval_rollouts/fe-<ts>/<run>_<step>/<Task>/rollout_NNNN` (depth 2) + the eval sessions' rollouts (`tri-yam/eval_sessions`, resolved via `recording_s3` / `tri-yam/vibe_history`) |
+| `aspire_rollouts` | ASPIRE rollouts | `vibe_history` | `tri-yam/vibe_history/<station>/<session_id>/{record.json, poster.jpg, <camera>.mp4, agentic_trace.jsonl}` — History sessions WITHOUT a raiden recording (ASPIRE System 2 / simbench + unrecorded Vibe runs); no state & action, dev-only |
+| `abc130k` | ABC-130k (train) | `yam` | `<prefix>/<task>/<episode>/episode.mcap` |
+| `abc130k_val` | ABC-130k (val) | `yam` | ABC-130k val split, same layout |
+| `xdof_zed` | YAM (xdof zed) | `yam` | vendor bucket `xdof-yam-data` (access-gated); inline subtask labels + `metadata_202507` sidecars |
+| `worldengine` | WorldEngine | `lerobot` | `yam_public/WorldEngine/<task>/{meta,data,videos}` |
+| `molmoact2_yam` | MolmoAct2 Bimanual YAM | `lerobot_single` | `yam_public/MolmoAct2-BimanualYAM/{meta,data,videos}` (one dataset, grouped by internal task) |
+| `realomni` | RealOmni | `lerobot` | `geyan/argus/data/realomin_v3ar/<repo>/…` (UMI bimanual, 3 repos) |
+| `droid` | DROID | `lerobot` | `geyan/argus/data/droid_v3ar/<repo>/…` (Franka, 1 arm) |
+| `agibot26` | AgiBot World 2026 | `lerobot` | `geyan/argus/data/agibot26_v3ar/<repo>/…` |
+| `agibot_beta` | AgiBot World (beta) | `lerobot` | `geyan/argus/data/agibot_beta_v3ar/<repo>/…` |
+| `habit` | HABIT | `lerobot` | `geyan/argus/data/habit_v3ar/<repo>/…` (dual Franka) |
+| `yam_sim` | YAM Sim (Isaac twin) | `lerobot` | `s3://tri-yam/sim_datasets/<name>/lerobot/{meta,data,videos}` (dev-only; folders without `lerobot/` skipped) |
+| `aspire_sim` | YAM Sim (ASPIRE rig) | `lerobot` | `s3://scratch-tri-global/sergey-zakharov/raiden-aspire-sim/v2/optimized_home/<name>/{meta,data,videos}` (dev-only, access-gated; 20-D EE state/action + 14-D joint_state/joint_action) |
+| `hiw500` | HIW-500 (Unitree G1) | `lerobot_single` | `robotics-cam-data` bucket (access-gated) |
+| `g1_dex3` | Unitree G1 Dex3 (CAM) | `lerobot` | `robotics-cam-data` bucket (access-gated) |
+| `lbm_real` | LBM (real teleop) | `lbm` | `robotics-manip-lbm/efs/data/tasks/<Task>/…/real/bc/teleop` (access-gated, task allow-list) |
+| `lbm_bikerotor` | LBM bike rotor (real) | `lbm` | `chen-lbm-bikerotor-share` (access-gated) |
+| `webbed` | UW YAM | `webbed` | `geyan/anydata/cv_webbed/videos/<name>_seg48/split_all__IKDLA_48/{split_all.json, metadata_shared.json, chunk_*/episode_*/<camera>/<start>_<end>.tar}` (22 UW datasets, one task each) |
 
-Five adapter kinds cover these:
+Access-gated sources (`requires_access`) register only where the host can list their bucket; `prod: False`
+sources are hidden in the Prod feature set. Labels and prefixes are the ones in `raiden_viz/config.py`.
+
+Seven adapter kinds cover these:
 
 - **`raiden`** — ZED `.svo2` recordings + `robot_data.npz` + `metadata.json`
   (optionally `calibration_results.json`).
+- **`raiden_rollouts`** — the raiden layout nested under `depth` lead dirs
+  (`<run>/<task>/rollout_NNNN`); episode ids carry the lead dirs joined by `::`.
+  With `sessions_prefix` it also lists eval-session rollouts (`sources.RolloutSource`).
 - **`yam`** — one Foxglove-protobuf MCAP per episode (H.264/H.265 video +
   RobotState/GripperState + optional `/subtask-annotation`).
 - **`lerobot`** — LeRobot v3.0, one self-contained dataset **per task folder**
@@ -38,6 +58,7 @@ Five adapter kinds cover these:
   at `<task>/<subdir>/` (`"subdir"` in the spec; folders without it are skipped).
 - **`lerobot_single`** — LeRobot v3.0, a **single** dataset at the prefix root;
   its tens of thousands of episodes are grouped by their internal task label.
+- **`lbm`** — TRI LBM spartan `observations.npz` teleop, read by HTTP range (`lbm.py`).
 - **`webbed`** — Ge's AnyData `cv_webbed` export of the UW YAM datasets: one
   dataset per task, listed by a `split_all.json` manifest; each episode is cut
   into ~48-step tar shards per camera, each holding an rgb mp4 (one frame per
@@ -128,7 +149,7 @@ Then open `http://<host-ip>:8080/`. Links are shareable via the URL hash
 | `RAIDEN_PORT` | `8080` | bind port |
 | `RAIDEN_CACHE_DIR` | `/tmp/raiden_viz_cache` | disk cache for decoded video + catalog summaries |
 | `RAIDEN_CACHE_MAX_GB` | `8` | cache size cap (LRU eviction; `0` disables) |
-| `RAIDEN_FEATURED_N` | `10` | episodes per task in the default (featured) browse list |
+| `RAIDEN_FEATURED_N` | `5` | episodes per task in the default (featured) browse list |
 | `RAIDEN_BUCKET_PROFILES` | `{}` | JSON map of bucket → AWS profile, for access-gated buckets |
 
 The set of sources is defined in `raiden_viz/config.py` (`SOURCES`). A source
@@ -138,7 +159,7 @@ bucket.
 ### Featured episodes
 
 Every task's browse list shows a stable random sample of `RAIDEN_FEATURED_N`
-(default 10) episodes — the "featured" ones — with a "show all" link for the
+(default 5) episodes — the "featured" ones — with a "show all" link for the
 rest. The pick is seeded on `<source>/<task>`, stored once as a small JSON in the
 cache tiers, and is what `warm --featured` pre-renders, so a dataset's default
 view is instant while the rest still renders on demand. The pick is kept while

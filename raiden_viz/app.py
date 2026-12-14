@@ -12,6 +12,7 @@ from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.staticfiles import StaticFiles
 
 from . import (
@@ -513,7 +514,7 @@ def list_episodes(sid: str, task: str, all: bool = Query(False)):
     """The task's featured episodes (config.FEATURED_N, a stable sample) by default; ``all=1`` lists every one."""
     src = _src(sid)
     every = src.list_episodes(task)
-    eps = every if all else src.featured_episodes(task)
+    eps = every if all else src.featured_episodes(task, every)
     return {"task": task, "episodes": eps, "total": len(every), "featured": len(eps) < len(every)}
 
 
@@ -696,4 +697,21 @@ async def _static_no_cache(request, call_next):
     return response
 
 
+
+class _TextGzip:
+    """gzip for JSON + static text only. The stats / overview / detail bodies are 100-400 KB of repetitive JSON
+    (gzip ~8x); clips, posters and overlays are already-compressed media whose FileResponse byte ranges must not
+    be re-encoded, so they are routed around the compressor."""
+    _MEDIA = ("/video", "/video/poster", "/calib", ".png", ".jpg", ".mp4", ".woff", ".woff2")
+
+    def __init__(self, app):
+        self.app, self.gz = app, GZipMiddleware(app, minimum_size=1000)
+
+    async def __call__(self, scope, receive, send):
+        path = scope.get("path", "")
+        media = path.endswith(self._MEDIA) or path.startswith("/api/artifact/")
+        await (self.app if media else self.gz)(scope, receive, send)
+
+
+app.add_middleware(_TextGzip)
 app.mount("/", StaticFiles(directory=str(_STATIC), html=True), name="static")
