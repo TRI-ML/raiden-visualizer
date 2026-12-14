@@ -318,15 +318,15 @@ async function selectSource(sid, autoTask = null, autoEpisode = null) {
   // the catalog stays on screen until showOverview() swaps it for the ready overview (no blank main pane)
   $("#source-select").value = sid;
   try {
-    if (!autoEpisode) [`${apiBase()}/overview`, `${apiBase()}/stats`].forEach(prefetch);
+    // the overview renders as soon as its own data lands; the task list and the first task's episode list (slow on
+    // big datasets) fill the sidebar when they arrive rather than gating the page
+    state.task = null; state.episodes = []; state.episodesTotal = 0;
+    if (!autoEpisode) { prefetch(`${apiBase()}/stats`); showOverview(); }
     const { tasks } = await api(`${apiBase()}/tasks`);
     const sel = $("#task-select");
     sel.innerHTML = "";
     tasks.forEach((t) => sel.appendChild(new Option(t, t)));
     const startTask = tasks.includes(autoTask) ? autoTask : tasks[0];
-    // the overview renders as soon as its own data lands; the first task's episode list (slow on big tasks) fills the
-    // sidebar when it arrives rather than gating the page
-    if (!autoEpisode) showOverview();
     if (startTask) await selectTask(startTask, autoEpisode);
     if (!autoEpisode) updateHash();   // now with the task
   } catch (e) {
