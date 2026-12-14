@@ -1972,16 +1972,18 @@ async function selectTask(task, autoEpisode = null) {
   $("#task-select").value = task;
   renderTaskHead(task);
   try {
-    if (autoEpisode) prefetch(`${apiBase()}/tasks/${encodeURIComponent(task)}/episodes/${encodeURIComponent(autoEpisode)}`);
-    const { episodes, total, featured } = await api(`${apiBase()}/tasks/${encodeURIComponent(task)}/episodes`);
+    const listP = api(`${apiBase()}/tasks/${encodeURIComponent(task)}/episodes`);
+    // a deep-linked episode opens as soon as its detail lands; the (slow on big tasks) list only feeds the sidebar
+    // and the pager, which catch up below. An unknown episode fails loud in selectEpisode.
+    const detailP = autoEpisode ? selectEpisode(autoEpisode) : null;
+    const { episodes, total, featured } = await listP;
     state.episodes = episodes;
     state.episodesTotal = total;
     state.episodesFeatured = !!featured;          // a pre-rendered sample; the rest of the task loads on demand
     renderEpisodeList();
+    if (state.episode) updateEpisodeNav();
     loadEpisodeFacts(task);   // fills in timestamps/status when it lands
-    if (autoEpisode && episodes.includes(autoEpisode)) {
-      await selectEpisode(autoEpisode);
-    }
+    await detailP;
   } catch (e) {
     toast("Failed to load episodes: " + e.message);
   }
