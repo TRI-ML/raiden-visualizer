@@ -223,7 +223,7 @@ def test_language_timeline_syncs_with_the_clock(browser, site):
     colors = [segs.nth(i).evaluate("n => n.style.background") for i in range(3)]
     assert all(colors) and len(set(colors)) == 3                       # one color per distinct label
     assert [rows.nth(i).locator(".lang-swatch").evaluate("n => n.style.background") for i in range(3)] == colors
-    assert "grasp" in rows.nth(1).inner_text() and "6.0s" in rows.nth(1).inner_text()
+    assert "grasp" in rows.nth(1).inner_text() and "6.0 s" in rows.nth(1).inner_text()
     # the track sits in the scrub-wrap, so it spans exactly the scrubber's width
     assert page.evaluate("document.querySelector('#lang-track').getBoundingClientRect().width") == \
         page.evaluate("document.querySelector('#scrubber').getBoundingClientRect().width")
@@ -235,12 +235,12 @@ def test_language_timeline_syncs_with_the_clock(browser, site):
     assert abs(head_x - 100 * 7 / 16.1) < 0.5
     rows.nth(2).click()                                                # a row click seeks to the segment START
     assert page.locator("#lang-track .lang-seg.active").get_attribute("data-i") == "2"
-    assert page.locator("#time-label").inner_text().startswith("11.0s")
+    assert page.locator("#time-label").inner_text().startswith("11.0 ")
     segs.nth(0).click()                                                # so does a track block
-    assert page.locator("#time-label").inner_text().startswith("0.5s")
+    assert page.locator("#time-label").inner_text().startswith("0.5 ")
     # dragging the scrubber fires `input` events; each one moves the clock and the active segment
     page.evaluate("state.duration = 16.1; const s = document.querySelector('#scrubber'); s.value = 450; s.dispatchEvent(new Event('input'))")
-    assert page.locator("#time-label").inner_text().startswith("7.2s")
+    assert page.locator("#time-label").inner_text().startswith("7.2 ")
     assert page.locator("#lang-list .lang-row.active").get_attribute("data-i") == "1"
     page.screenshot(path=str(SHOTS / "argus_timeline.png"))
     page.close()

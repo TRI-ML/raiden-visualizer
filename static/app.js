@@ -96,6 +96,13 @@ function recordLoad(kind, ms) {
   const h = loadHistory(); h[kind] = [...(h[kind] || []), ms].slice(-LOAD_HISTORY_N);
   try { localStorage.setItem(LOAD_HISTORY_KEY, JSON.stringify(h)); } catch (_) {}
 }
+// Formatting used everywhere a number is shown: counts with thousands separators, durations as "12.3 s",
+// hours as "1.2 h" (or minutes under an hour), verdicts as the two words success / failure.
+const fmtN = (n) => (n == null ? "—" : Number(n).toLocaleString());
+const fmtDur = (sec) => (sec == null ? "—" : `${Number(sec).toFixed(1)} s`);
+const fmtHours = (h, est = false) => (h == null ? "—" : (est ? "~" : "") + (h >= 10 ? Math.round(h).toLocaleString() : h >= 1 ? h.toFixed(1) : `${Math.round(h * 60)} min`.replace(/^0 min$/, "<1 min")) + (h >= 1 ? " h" : ""));
+const VERDICT = { success: "success", succeeded: "success", pass: "success", passed: "success", failure: "failure", fail: "failure", failed: "failure" };
+const verdictLabel = (v) => (v == null || v === "" ? null : VERDICT[String(v).toLowerCase()] || String(v).toLowerCase());
 const fmtS = (ms) => (ms < 10000 ? (ms / 1000).toFixed(1) : String(Math.round(ms / 1000))) + " s";
 const loadOverlay = { active: 0, timer: null, tick: null, t0: 0, kind: null,
   start(kind) {
@@ -631,7 +638,7 @@ async function renderCatalog() {
     // so prefix them. Presenting an estimate as a measurement is the one thing the
     // sampling trade-off must not do.
     const hours = c.total_hours != null
-      ? `${c.sampled ? "~" : ""}${c.total_hours} h`
+      ? fmtHours(c.total_hours, c.sampled)
       : (building ? "…" : "—");
     const hoursTitle = c.sampled
       ? ` title="Estimated: mean of ${(c.scanned || 0).toLocaleString()} sampled episodes, scaled to ${(c.num_episodes || 0).toLocaleString()}"`
@@ -643,8 +650,8 @@ async function renderCatalog() {
         <div class="cat-pills"><span class="cat-fmt">${fmt}</span>${c.origin !== "tri" && ORIGIN_LABEL[c.origin] ? `<span class="cat-fmt cat-origin ${c.origin}">${ORIGIN_LABEL[c.origin]}</span>` : ""}${embodimentPills(c.embodiments)}${armsPill(c.arms)}</div>
       </div>
       <div class="cat-metrics">
-        <div><b>${(c.num_episodes ?? "—").toLocaleString?.() ?? c.num_episodes ?? "—"}</b><span>episodes</span></div>
-        <div><b>${c.num_tasks ?? "—"}</b><span>tasks</span></div>
+        <div><b>${fmtN(c.num_episodes)}</b><span>episodes</span></div>
+        <div><b>${fmtN(c.num_tasks)}</b><span>tasks</span></div>
         <div${hoursTitle}><b>${hours}</b><span>duration</span></div>
       </div>
       `;   // annotation state lives in the pills row now (user, 2026-10-31: no extra line); only noteworthy states show
@@ -1090,8 +1097,8 @@ async function renderOverview() {
       stats.appendChild(c);
       return c;
     };
-    tile(null, String(ov.num_tasks), "Tasks");
-    tile(null, String(ov.num_episodes.toLocaleString()), "Episodes");
+    tile(null, fmtN(ov.num_tasks), "Tasks");
+    tile(null, fmtN(ov.num_episodes), "Episodes");
     tile("ov-hours-num", "…", "Hours").querySelector(".lbl").id = "ov-hours-lbl";
     tile("ov-median-num", "…", "Median length");
     tile("ov-eptask-num", "…", "Episodes / task");
@@ -1211,8 +1218,8 @@ function renderTaskList() {
   const tagged = state.taskTag ? tasks.filter((t) => (t.tags || []).includes(state.taskTag)) : tasks;
   const sorted = tagged.slice().sort(TASK_SORTS[mode] || TASK_SORTS.episodes);
   $("#ov-task-hint").textContent = teacherOnly
-    ? `${tasks.length} of ${state.numTasks ?? all.length}`
-    : `${state.numTasks ?? all.length} total`;
+    ? `${fmtN(tasks.length)} of ${fmtN(state.numTasks ?? all.length)}`
+    : `${fmtN(state.numTasks ?? all.length)} total`;
   // Bar scale stays on the unfiltered max, so a task's bar means the same thing in
   // either view instead of rescaling when you toggle.
   const maxEp = Math.max(1, ...all.map((t) => t.episodes));
@@ -1229,8 +1236,8 @@ function renderTaskList() {
     fill.style.width = `${(t.episodes / maxEp) * 100}%`;
     bar.appendChild(fill);
     row.appendChild(bar);
-    row.appendChild(el("div", "t-count", `${t.episodes} ep`));   // plain episode count (user, 2026-10-31: no "5 of N")
-    row.appendChild(el("div", "t-ann", t.annotated != null ? `${t.annotated} ann` : ""));   // exact label-sidecar count when known
+    row.appendChild(el("div", "t-count", `${fmtN(t.episodes)} ep`));   // plain episode count (user, 2026-10-31: no "5 of N")
+    row.appendChild(el("div", "t-ann", t.annotated != null ? `${fmtN(t.annotated)} ann` : ""));   // exact label-sidecar count when known
     // Per-task hours — filled in by fillSummaryTiles once /api/stats loads.
     const hrs = el("div", "t-hours", "…");
     hrs.dataset.task = t.task;
@@ -1350,10 +1357,10 @@ async function renderAnalytics(taskOrder) {
   });
 
   // Honestly label sampling: if the source subsampled, say so.
-  const suffix = stats.sampled ? ` (sampled of ${stats.total_episodes.toLocaleString()})` : "";
-  $("#hist-hint").textContent = `${eps.length} episodes${suffix}`;
+  const suffix = stats.sampled ? ` (sampled of ${fmtN(stats.total_episodes)})` : "";
+  $("#hist-hint").textContent = `${fmtN(eps.length)} episodes${suffix}`;
   const withTime = eps.filter((e) => e.timestamp).length;
-  $("#scatter-hint").textContent = withTime ? `${withTime} episodes${suffix}` : "no timestamps";
+  $("#scatter-hint").textContent = withTime ? `${fmtN(withTime)} episodes${suffix}` : "no timestamps";
 
   // Legend for the scatter (one chip per task).
   const legend = $("#scatter-legend");
@@ -1539,11 +1546,11 @@ function fillSummaryTiles(stats) {
     return;
   }
   const est = s.estimated;
-  set("#ov-hours-num", s.hours == null ? "—" : (est ? "~" : "") + (s.hours >= 10 ? s.hours.toFixed(0) : s.hours.toFixed(1)));
-  $("#ov-hours-lbl").textContent = est ? "Hours (est.)" : "Hours";
+  set("#ov-hours-num", s.hours == null ? "—" : (est ? "~" : "") + (s.hours >= 10 ? Math.round(s.hours).toLocaleString() : s.hours.toFixed(1)));
+  $("#ov-hours-lbl").textContent = "Hours";   // the ~ prefix marks an estimate, as on the catalog cards
   numEl.title = est ? `Estimated from ${stats.scanned} sampled episodes × ${(stats.total_episodes || 0).toLocaleString()} episodes` : "";
-  set("#ov-median-num", s.median_duration_s == null ? "—" : `${s.median_duration_s} s`);
-  set("#ov-eptask-num", s.episodes_per_task_median == null ? "—" : String(Math.round(s.episodes_per_task_median)));
+  set("#ov-median-num", fmtDur(s.median_duration_s));
+  set("#ov-eptask-num", s.episodes_per_task_median == null ? "—" : fmtN(Math.round(s.episodes_per_task_median)));
   $("#ov-argus-tile").hidden = s.argus_episodes == null;
   set("#ov-argus-num", s.argus_episodes == null ? "—" : s.argus_episodes.toLocaleString());
   $("#ov-annot-tile").hidden = s.annotated_episodes == null;
@@ -1571,9 +1578,7 @@ function updatePerTaskHours(eps, stats, estimated) {
     if (!b || !b.n) { cell.textContent = "—"; return; }
     let secs = b.sum;
     if (estimated && totalByTask[task]) secs = (b.sum / b.n) * totalByTask[task];
-    const h = secs / 3600;
-    const txt = h >= 10 ? h.toFixed(0) : h.toFixed(1);
-    cell.textContent = (estimated ? "~" : "") + txt + "h";
+    cell.textContent = fmtHours(secs / 3600, estimated);
   });
 }
 
@@ -1732,7 +1737,7 @@ function renderFilterResults(matches) {
     const row = el("div", "fr-row");
     row.appendChild(el("div", "fr-task", e.task));
     row.appendChild(el("div", "fr-ep mono", parseEpisodeName(e.episode).name));
-    row.appendChild(el("div", "fr-dur mono", e.duration_s != null ? `${e.duration_s.toFixed(1)}s` : "—"));
+    row.appendChild(el("div", "fr-dur mono", fmtDur(e.duration_s)));
     const tags = el("div", "fr-tags");
     if (e.status) tags.appendChild(el("span", "fr-tag " + e.status, e.status));
     if (e.has_annotations) tags.appendChild(el("span", "fr-tag ann", `${e.n_annotations ?? "?"} subtasks`));
@@ -1802,7 +1807,7 @@ function setupCanvas(id) {
 }
 
 function niceDuration(s) {
-  return s >= 60 ? `${(s / 60).toFixed(1)}m` : `${s.toFixed(0)}s`;
+  return s >= 3600 ? `${(s / 3600).toFixed(1)} h` : s >= 60 ? `${(s / 60).toFixed(1)} min` : `${s.toFixed(0)} s`;
 }
 
 // Histogram of episode duration (seconds).
@@ -1825,19 +1830,20 @@ function drawHistogram(eps) {
   });
   const maxCount = Math.max(...bins);
 
-  const pad = { l: 30, r: 8, t: 10, b: 8 };
+  ctx.font = "11px 'JetBrains Mono', monospace";
+  const yTicks = niceTicks(0, maxCount, 4);
+  // left pad fits the widest count label (a fixed 30 px clipped "1400" to "L400")
+  const pad = { l: Math.ceil(Math.max(...yTicks.map((v) => ctx.measureText(fmtN(v)).width))) + 12, r: 8, t: 10, b: 8 };
   const plotW = W - pad.l - pad.r, plotH = H - pad.t - pad.b;
 
   // y gridlines + labels (counts)
-  ctx.font = "11px 'JetBrains Mono', monospace";
   ctx.fillStyle = cssVar("--text-faint");
   ctx.textAlign = "right";
-  const yTicks = niceTicks(0, maxCount, 4);
   yTicks.forEach((v) => {
     const y = pad.t + plotH * (1 - v / (maxCount || 1));
     ctx.strokeStyle = cssVar("--grid-line");
     ctx.beginPath(); ctx.moveTo(pad.l, y); ctx.lineTo(W - pad.r, y); ctx.stroke();
-    ctx.fillText(String(v), pad.l - 5, y + 3);
+    ctx.fillText(fmtN(v), pad.l - 5, y + 3);
   });
 
   // bars
@@ -2003,7 +2009,8 @@ function renderEpisodeList() {
     .map((ep, i) => ({ ep, idx: i }))
     .filter(({ ep }) => ep.toLowerCase().includes(filter));
   const shown = matched.slice(0, EPISODE_RENDER_CAP);
-  $("#episode-count").textContent = matched.length;
+  // the task's full episode count, not the featured sample's length (a "5" over a 415-episode task read as 5)
+  $("#episode-count").textContent = fmtN(filter ? matched.length : (state.episodesTotal || matched.length));
   const width = String(Math.max(0, state.episodes.length - 1)).length;
   shown.forEach(({ ep, idx }) => {
     const li = el("li");
@@ -2045,14 +2052,14 @@ function renderEpisodeList() {
 
 // success/failure/pending -> the status-badge palette already used on the detail page.
 function statusClass(st) {
-  if (st === "success") return "success";
-  if (st === "failure" || st === "fail") return "failure";
-  return "neutral";
+  const v = verdictLabel(st);
+  return v === "success" || v === "failure" ? v : "neutral";
 }
 
 // A compact glyph rather than the word, to fit the sidebar row (title carries the word).
 function statusMark(st) {
-  return st === "success" ? "✓" : (st === "failure" || st === "fail") ? "✕" : "•";
+  const v = verdictLabel(st);
+  return v === "success" ? "✓" : v === "failure" ? "✕" : "•";
 }
 
 // "2026-08-04T17:19:47.275092" -> "2026-08-04 · 17:19:47" (no Date parsing: these are
@@ -2153,11 +2160,13 @@ function renderDetail(d) {
   $("#ep-task").textContent = d.task;
   $("#ep-name").textContent = d.episode;
 
-  const status = (d.status || "").toLowerCase();
+  // Verdict badge: for a rollout the judge's verdict (metadata.verdict / outcome), else the recording status.
+  // `status` on a rollout is the recording's completion state, which is "success" even for a failed attempt.
+  const verdict = verdictLabel(md.verdict || md.outcome || d.status);
   const badge = $("#ep-status");
-  if (d.status) {
-    badge.textContent = d.status;
-    badge.className = "status-badge " + (status === "success" ? "success" : "failure");
+  if (verdict) {
+    badge.textContent = verdict;
+    badge.className = "status-badge " + statusClass(verdict);
     badge.classList.remove("hidden");
   } else {
     badge.classList.add("hidden");  // YAM episodes carry no status
@@ -2181,8 +2190,15 @@ function renderDetail(d) {
   renderAnnotations(d.annotations || [], md.duration_s || 0);
 }
 
+// Camera labels read the same across sources: raiden "ego_camera" / webbed "cam_high" -> "ego",
+// "left_wrist_camera" / "cam_left_wrist" / DROID "wrist_left" -> "left wrist"; a "_depth" stream keeps its suffix.
 function prettyCam(name) {
-  return name.replace(/_camera$/, "").replace(/_/g, " ");
+  const n = String(name).replace(/^observation\.images?\./, "").replace(/_camera$/, "").replace(/^cam_/, "");
+  const depth = /_depth$/.test(n) ? " depth" : "", base = n.replace(/_depth$/, "");
+  const side = /(^|_)(left|right)(_|$)/.exec(base);
+  if (/wrist/.test(base) && side) return `${side[2]} wrist${depth}`;
+  if (/^(ego|high|top|head)$/.test(base)) return `ego${depth}`;
+  return base.replace(/_/g, " ") + depth;
 }
 
 /* ---------------- Camera grid ---------------- */
@@ -2489,7 +2505,7 @@ function drawAllTraces(secs) {
 
 function updateTransportUI(secs) {
   const dur = timelineDuration();
-  const label = dur ? `${secs.toFixed(1)}s / ${dur.toFixed(1)}s` : `${secs.toFixed(1)}s`;
+  const label = dur ? `${secs.toFixed(1)} / ${dur.toFixed(1)} s` : fmtDur(secs);
   $("#time-label").textContent = label;
   const sc = $("#scrubber");
   if (dur && document.activeElement !== sc) {
@@ -2515,11 +2531,10 @@ function renderMeta(md, d) {
     ["Station", md.station_name],
     ["Control", md.control],
     // Duration/frames/rate: prefer episode metadata (raiden), else robot summary (yam).
-    ["Duration", md.duration_s != null ? `${md.duration_s.toFixed(2)} s`
-                 : rs.duration_s != null ? `${rs.duration_s.toFixed(2)} s` : null],
-    ["Robot frames", md.robot_frames != null ? md.robot_frames : rs.num_steps],
-    ["Robot rate", md.robot_hz != null ? `${md.robot_hz} Hz`
-                   : rs.hz != null ? `${rs.hz} Hz` : null],
+    ["Duration", md.duration_s != null ? fmtDur(md.duration_s) : rs.duration_s != null ? fmtDur(rs.duration_s) : null],
+    ["Robot frames", md.robot_frames != null ? fmtN(md.robot_frames) : rs.num_steps != null ? fmtN(rs.num_steps) : null],
+    ["Robot rate", md.robot_hz != null ? `${(+md.robot_hz).toFixed(1)} Hz`
+                   : rs.hz != null ? `${(+rs.hz).toFixed(1)} Hz` : null],
     ["Control rate", md.control_hz != null ? `${md.control_hz} Hz` : null],
     ["Camera FPS", md.camera_fps],
     ["Arm", md.arm_type],
@@ -2529,7 +2544,7 @@ function renderMeta(md, d) {
     // "Converted" row dropped (user, 2026-10-31)
     // yam-eval policy rollouts: just the verdict and the policy family, here instead of a separate card
     ["Family", md.rollout_info && md.rollout_info.family],
-    ["Verdict", md.verdict],
+    ["Verdict", verdictLabel(md.verdict)],
   ];
   let shown = 0;
   rows.forEach(([k, val]) => {
@@ -2563,7 +2578,7 @@ function renderRollout(md) {
     ["Model", md.label || sc.label, false],
     ["Family", ri.family, false],
     ["Prompt", ri.prompt, false],
-    ["Verdict", md.verdict, false],
+    ["Verdict", verdictLabel(md.verdict), false],
     ["Judge", sc.source, true],
     ["Station", sc.station, false],
     ["Policy", ri.policy, false],
@@ -2574,7 +2589,7 @@ function renderRollout(md) {
     ["Actor / tick", ri.actor_per_tick, false],
     ["Ensemble coeff", ri.ensemble_coeff, false],
     ["Max joint delta", ri.max_joint_delta, false],
-    ["Verdict", md.verdict ? null : ri.verdict, false],   // rfm_rl rollouts keep theirs inside rollout_info
+    ["Verdict", md.verdict ? null : verdictLabel(ri.verdict), false],   // rfm_rl rollouts keep theirs inside rollout_info
     ["GT episode", ri.gt_episode, false],
     ["Git commit", ri.git_commit ? String(ri.git_commit).slice(0, 10) : null, true],
   ];
@@ -2633,7 +2648,7 @@ function renderAnnotations(anns, durationS) {
     const sw = el("span", "lang-swatch");
     sw.style.background = color;
     row.appendChild(sw);
-    row.appendChild(el("span", "lang-t mono", `${s.start.toFixed(1)}s`));
+    row.appendChild(el("span", "lang-t mono", fmtDur(s.start)));
     row.appendChild(el("span", "lang-text", s.text));
     row.onclick = seek;
     list.appendChild(row);
@@ -2658,7 +2673,7 @@ function updateLangTimeline(secs) {
   if (head) head.style.left = `${Math.min(100, Math.max(0, (100 * secs) / state.langDur))}%`;
 }
 
-/* ---------------- Robot trajectory plots ---------------- */
+/* ---------------- State & action plots ---------------- */
 
 const PALETTE = ["#6ea8fe", "#f472b6", "#4ade80", "#fbbf24", "#a78bfa", "#22d3ee", "#fb923c"];
 
@@ -2670,14 +2685,14 @@ function renderPlots(robot) {
   renderPlotHelp(robot);
   if (!robot || !robot.signals || !Object.keys(robot.signals).length) {
     $("#plot-summary").textContent = "";
-    notAvailable(wrap, "No robot trajectories available for this episode.");
+    notAvailable(wrap, "No state & action data for this episode.");
     return;
   }
   const s = robot.summary || {};
   state.robotDuration = s.duration_s || 0;
   $("#plot-summary").textContent =
-    [s.num_steps != null ? `${s.num_steps} steps` : null,
-     s.duration_s != null ? `${s.duration_s}s` : null,
+    [s.num_steps != null ? `${fmtN(s.num_steps)} steps` : null,
+     s.duration_s != null ? fmtDur(s.duration_s) : null,
      s.hz != null ? `${s.hz} Hz` : null].filter(Boolean).join(" · ");
 
   const t = robot.time || [];
@@ -2695,7 +2710,7 @@ function renderPlots(robot) {
     const name = el("span", null, prettySignal(key));
     if (units.length === 1) name.appendChild(el("span", "unit", units[0]));
     title.appendChild(name);
-    title.appendChild(el("span", "range", `[${sig.min}, ${sig.max}]`));
+    title.appendChild(el("span", "range", `[${(+sig.min).toFixed(3)}, ${(+sig.max).toFixed(3)}]`));
     block.appendChild(title);
 
     // Two stacked canvases: static series underneath, thin playback cursor on top.
