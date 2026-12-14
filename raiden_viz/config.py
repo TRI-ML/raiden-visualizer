@@ -60,6 +60,14 @@ SOURCES = [
     {"id": "eval_rollouts", "arms": 2, "origin": "tri", "embodiments": ["YAM"], "label": "Eval rollouts", "kind": "raiden_rollouts",
      "bucket": S3_BUCKET, "prefix": "tri-yam/eval_rollouts", "depth": 2,
      "sessions_prefix": "tri-yam/eval_sessions", "history_prefix": "tri-yam/vibe_history"},
+    # ASPIRE rollouts: the vibe History sessions that exist ONLY as History recordings (vibe_history.py). The daemon
+    # writes <station>/<session_id>/{record.json, poster.jpg, <camera>.mp4, agentic_trace.jsonl, ...} for every run
+    # (3,613 sessions 2026-12-13); the ~2,830 with a full raiden recording (record.recording_s3) are already the
+    # policy_rollouts / eval_rollouts episodes, so only the 779 without one are listed: 658 ASPIRE System 2 runs
+    # (family_key simbench, GPT-6.2 Astra on the CAP tools, agentic trace) + 121 Vibe runs that never recorded. No
+    # robot_data.npz anywhere here. Tasks from ic_context.target.task (9 Task Hub tasks + Untagged).
+    {"id": "aspire_rollouts", "arms": 2, "prod": False, "origin": "tri", "embodiments": ["YAM"], "label": "ASPIRE rollouts",
+     "kind": "vibe_history", "bucket": S3_BUCKET, "prefix": "tri-yam/vibe_history"},
     # ABC-130k: the full open-source YAM dataset (xdof/Amazon). Same Foxglove-MCAP
     # format as the yam source but with episode.mcap files, newer topic names
     # (/<cam>, -state) and H.265 video — all handled by the yam adapter/decoder.
@@ -128,11 +136,10 @@ SOURCES = [
     # (raiden_aspire_sim_<Task>_ood/{meta,data,videos}), 100 episodes each for SortUtensils and PlaceTeaBagInTeapot,
     # 30 Hz, AV1, cams top/left_wrist/right_wrist, robot_type yam_bimanual. The 50-episode first cut is the sibling
     # prefix without `v2/`. Another bucket, so it registers only where readable (requires_access); dev-only like yam_sim.
-    # COMMENTED OUT until embodiments.py gets CONVENTIONS["aspire_sim"] + STATE_VECTOR["aspire_sim"] (state/action are
-    # 20-D EE: left/right flange xyz + rot6d + fraction_open; joint_state/joint_action 14-D like yam_sim), which
-    # tests/test_embodiments.py::test_every_configured_source_has_a_convention requires of every listed source.
-    # {"id": "aspire_sim", "arms": 2, "prod": False, "origin": "tri", "embodiments": ["YAM"], "label": "YAM Sim (ASPIRE rig)", "kind": "lerobot",
-    #  "bucket": "scratch-tri-global", "prefix": "sergey-zakharov/raiden-aspire-sim/v2/optimized_home", "requires_access": True},
+    # state/action are 20-D EE (left/right flange xyz + rot6d + fraction_open), joint_state/joint_action 14-D like yam_sim
+    # (embodiments.CONVENTIONS["aspire_sim"]).
+    {"id": "aspire_sim", "arms": 2, "prod": False, "origin": "tri", "embodiments": ["YAM"], "label": "YAM Sim (ASPIRE rig)", "kind": "lerobot",
+     "bucket": "scratch-tri-global", "prefix": "sergey-zakharov/raiden-aspire-sim/v2/optimized_home", "requires_access": True},
     # CAM team bucket (LBM account 682769330988, us-east-1). Its policy trusts our SSO role but not the hosted task
     # roles, so these register only where readable (requires_access). HIW-500: BitRobot's humanoids-in-the-wild
     # set (CC-BY-4.0), one LeRobot v3.0 repo at the prefix root, Unitree G1, 29-D joint state, head + two wrist cams.

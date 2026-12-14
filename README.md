@@ -22,6 +22,7 @@ a one-line config entry.
 | `yam_russet` | YAM (russet, 2026-04..06 mirror) | `raiden` | `yam_datasets/raw`, frozen 2026-07-01; 8 of 17 tasks duplicate Raiden episodes |
 | `policy_rollouts` | Policy rollouts | `raiden_rollouts` | `tri-yam/policy_rollouts/<run>_<step>/<task>/rollout_NNNN` (depth 1), yam-eval Vibe rollouts |
 | `eval_rollouts` | Eval rollouts | `raiden_rollouts` | `tri-yam/eval_rollouts/fe-<ts>/<run>_<step>/<Task>/rollout_NNNN` (depth 2) + the eval sessions' rollouts (`tri-yam/eval_sessions`, resolved via `recording_s3` / `tri-yam/vibe_history`) |
+| `aspire_rollouts` | ASPIRE rollouts | `vibe_history` | `tri-yam/vibe_history/<station>/<session_id>/{record.json, poster.jpg, <camera>.mp4, agentic_trace.jsonl}` — History sessions WITHOUT a raiden recording (ASPIRE System 2 / simbench + unrecorded Vibe runs); no state & action, dev-only |
 | `abc130k` | ABC-130k (train) | `yam` | `<prefix>/<task>/<episode>/episode.mcap` |
 | `abc130k_val` | ABC-130k (val) | `yam` | ABC-130k val split, same layout |
 | `xdof_zed` | YAM (xdof zed) | `yam` | vendor bucket `xdof-yam-data` (access-gated); inline subtask labels + `metadata_202507` sidecars |
@@ -33,7 +34,7 @@ a one-line config entry.
 | `agibot_beta` | AgiBot World (beta) | `lerobot` | `geyan/argus/data/agibot_beta_v3ar/<repo>/…` |
 | `habit` | HABIT | `lerobot` | `geyan/argus/data/habit_v3ar/<repo>/…` (dual Franka) |
 | `yam_sim` | YAM Sim (Isaac twin) | `lerobot` | `s3://tri-yam/sim_datasets/<name>/lerobot/{meta,data,videos}` (dev-only; folders without `lerobot/` skipped) |
-| `aspire_sim` | YAM Sim (ASPIRE rig) | `lerobot` | `s3://scratch-tri-global/sergey-zakharov/raiden-aspire-sim/v2/optimized_home/<name>/{meta,data,videos}` (dev-only, access-gated; entry commented out in config.py pending its `embodiments.py` convention) |
+| `aspire_sim` | YAM Sim (ASPIRE rig) | `lerobot` | `s3://scratch-tri-global/sergey-zakharov/raiden-aspire-sim/v2/optimized_home/<name>/{meta,data,videos}` (dev-only, access-gated; 20-D EE state/action + 14-D joint_state/joint_action) |
 | `hiw500` | HIW-500 (Unitree G1) | `lerobot_single` | `robotics-cam-data` bucket (access-gated) |
 | `g1_dex3` | Unitree G1 Dex3 (CAM) | `lerobot` | `robotics-cam-data` bucket (access-gated) |
 | `lbm_real` | LBM (real teleop) | `lbm` | `robotics-manip-lbm/efs/data/tasks/<Task>/…/real/bc/teleop` (access-gated, task allow-list) |
