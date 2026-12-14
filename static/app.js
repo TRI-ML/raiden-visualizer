@@ -322,6 +322,7 @@ async function selectSource(sid, autoTask = null, autoEpisode = null) {
     // big datasets) fill the sidebar when they arrive rather than gating the page
     state.task = null; state.episodes = []; state.episodesTotal = 0;
     if (!autoEpisode) { prefetch(`${apiBase()}/stats`); showOverview(); }
+    else if (autoTask) { state.task = autoTask; selectEpisode(autoEpisode); }   // a deep-linked episode opens now; the lists catch up
     const { tasks } = await api(`${apiBase()}/tasks`);
     const sel = $("#task-select");
     sel.innerHTML = "";
@@ -1976,7 +1977,7 @@ async function selectTask(task, autoEpisode = null) {
     const listP = api(`${apiBase()}/tasks/${encodeURIComponent(task)}/episodes`);
     // a deep-linked episode opens as soon as its detail lands; the (slow on big tasks) list only feeds the sidebar
     // and the pager, which catch up below. An unknown episode fails loud in selectEpisode.
-    const detailP = autoEpisode ? selectEpisode(autoEpisode) : null;
+    const detailP = autoEpisode && state.episode !== autoEpisode ? selectEpisode(autoEpisode) : null;
     const { episodes, total, featured } = await listP;
     state.episodesLoading = false;
     state.episodes = episodes;
