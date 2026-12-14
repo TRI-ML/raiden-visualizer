@@ -153,6 +153,10 @@ _ASPIRE_SIM = _conv(
     action="pose targets in the same 20-value layout; joint_action the matching 14 joint targets",
     frame=None, rotation="6D (rot6d_0..5; row/column convention not documented)", gripper="0 closed … 1 open",
     rate="30 Hz", docs=["raiden-aspire-sim meta/info.json (features.observation.state.names)"])
+_ASPIRE_ROLLOUTS = _conv(
+    "History sessions keep the camera clips and the run record only; no robot state or action stream is stored.",
+    state=None, action=None, frame=None, rotation=None, gripper=None, rate=None,
+    docs=["yam-robot vibe daemon History record (record.json)"])
 
 _G1 = _conv(
     "Each step stores the humanoid's joint angles under the repo's own per-joint names; the layout is not verified.",
@@ -172,7 +176,7 @@ CONVENTIONS = {
     "droid": _V3AR_DROID, "realomni": _V3AR_REALOMNI, "habit": _V3AR_HABIT,
     "agibot26": _V3AR_AGIBOT, "agibot_beta": _V3AR_AGIBOT,
     "webbed": _WEBBED, "worldengine": _WORLDENGINE, "molmoact2_yam": _MOLMO, "yam_sim": _YAM_SIM,
-    "aspire_sim": _ASPIRE_SIM,
+    "aspire_sim": _ASPIRE_SIM, "aspire_rollouts": _ASPIRE_ROLLOUTS,
     "hiw500": _G1, "g1_dex3": _G1,
     "lbm_real": _LBM, "lbm_bikerotor": _LBM,
 }
@@ -195,6 +199,7 @@ STATE_VECTOR = {
     "molmoact2_yam": [("l_joint_pos", 6, MOLMO_NAMES[:6]), ("l_gripper_pos", 1, None), ("r_joint_pos", 6, MOLMO_NAMES[7:13]), ("r_gripper_pos", 1, None)],
     "yam_sim": [("joint_pos", 14, None)],
     "aspire_sim": [("l_joint_pos", 10, ASPIRE_NAMES[:10]), ("r_joint_pos", 10, ASPIRE_NAMES[10:])],
+    "aspire_rollouts": [],       # no state & action (see _ASPIRE_ROLLOUTS)
     "hiw500": [("joint_pos", 29, None)], "g1_dex3": [("joint_pos", 28, None)],
     **{s: [("action", 20, LBM_NAMES)] for s in ("lbm_real", "lbm_bikerotor")},
 }

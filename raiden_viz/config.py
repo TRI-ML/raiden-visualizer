@@ -60,6 +60,14 @@ SOURCES = [
     {"id": "eval_rollouts", "arms": 2, "origin": "tri", "embodiments": ["YAM"], "label": "Eval rollouts", "kind": "raiden_rollouts",
      "bucket": S3_BUCKET, "prefix": "tri-yam/eval_rollouts", "depth": 2,
      "sessions_prefix": "tri-yam/eval_sessions", "history_prefix": "tri-yam/vibe_history"},
+    # ASPIRE rollouts: the vibe History sessions that exist ONLY as History recordings (vibe_history.py). The daemon
+    # writes <station>/<session_id>/{record.json, poster.jpg, <camera>.mp4, agentic_trace.jsonl, ...} for every run
+    # (3,613 sessions 2026-12-13); the ~2,830 with a full raiden recording (record.recording_s3) are already the
+    # policy_rollouts / eval_rollouts episodes, so only the 779 without one are listed: 658 ASPIRE System 2 runs
+    # (family_key simbench, GPT-6.2 Astra on the CAP tools, agentic trace) + 121 Vibe runs that never recorded. No
+    # robot_data.npz anywhere here. Tasks from ic_context.target.task (9 Task Hub tasks + Untagged).
+    {"id": "aspire_rollouts", "arms": 2, "prod": False, "origin": "tri", "embodiments": ["YAM"], "label": "ASPIRE rollouts",
+     "kind": "vibe_history", "bucket": S3_BUCKET, "prefix": "tri-yam/vibe_history"},
     # ABC-130k: the full open-source YAM dataset (xdof/Amazon). Same Foxglove-MCAP
     # format as the yam source but with episode.mcap files, newer topic names
     # (/<cam>, -state) and H.265 video — all handled by the yam adapter/decoder.

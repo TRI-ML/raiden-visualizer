@@ -379,7 +379,7 @@ const ARMS_LABEL = {1: "Single arm", 2: "Bimanual"};
 const armsPill = (n) => ARMS_LABEL[n] ? `<span class="cat-fmt cat-arms">${ARMS_LABEL[n]}</span>` : "";
 const CAT_KIND_LABEL = {
   raiden: "ZED .svo2", raiden_rollouts: "ZED .svo2", yam: "MCAP", lerobot: "LeRobot v3.0",
-  lerobot_single: "LeRobot v3.0", webbed: "LeRobot shards",
+  lerobot_single: "LeRobot v3.0", webbed: "LeRobot shards", vibe_history: "History mp4 + record.json",
 };
 
 // Minimal HTML escape — card templates go through innerHTML, and a card's error

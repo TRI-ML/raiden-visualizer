@@ -17,6 +17,7 @@ YamMcapSource: <prefix>/<task>/episode_<uuid>/output.mcap  (one Foxglove-protobu
 """
 
 import hashlib
+import importlib
 import io
 import os
 import random
@@ -2252,7 +2253,8 @@ class LbmSource(Source):
                 "has_annotations": False, "n_annotations": 0, "robot_type": "dual_franka_panda"}
 
 _KINDS = {"raiden": RaidenSource, "raiden_rollouts": RolloutSource, "yam": YamMcapSource, "lerobot": LeRobotSource,
-          "lerobot_single": LeRobotSingleRootSource, "webbed": WebbedSource, "lbm": LbmSource}
+          "lerobot_single": LeRobotSingleRootSource, "webbed": WebbedSource, "lbm": LbmSource,
+          "vibe_history": lambda spec: importlib.import_module(".vibe_history", __package__).VibeHistorySource(spec)}  # lazy: it subclasses Source
 _SOURCES: dict[str, Source] = {}
 
 

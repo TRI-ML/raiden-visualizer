@@ -48,7 +48,8 @@ def test_every_configured_source_has_a_convention():
     assert missing == [], missing
     for s in config.SOURCES:
         c = emb.convention(s["id"])
-        assert c["sentence"] and c["docs"] and c["n_axes"] > 0, s["id"]
+        assert c["sentence"] and c["docs"], s["id"]
+        assert c["n_axes"] > 0 or emb.STATE_VECTOR.get(s["id"]) == [], s["id"]   # [] = declared to carry no state
         assert set(c) >= {"state", "action", "frame", "rotation", "gripper", "rate", "axis_groups"}
 
 
@@ -102,6 +103,13 @@ def test_convention_axis_groups_follow_the_plot_split():
     assert nd["state"] is None and nd["axis_groups"][0]["axes"][0]["meaning"] == "not documented"
 
 
+def test_aspire_sim_flange_layout_splits_position_rotation_gripper():
+    ax = emb.axes("aspire_sim", "l_joint_pos", 10, emb.ASPIRE_NAMES[:10])
+    assert [a["name"] for a in ax[:3]] == ["left_flange_x", "left_flange_y", "left_flange_z"] and ax[0]["unit"] == "m"
+    assert ax[9]["name"] == "left_fraction_open" and ax[9]["unit"] == "0–1"
+    assert [(g["arm"], g["kind"]) for g in emb.groups("aspire_sim", "r_joint_cmd", 10, emb.ASPIRE_NAMES[10:])] == \
+        [("right", "position"), ("right", "rotation"), ("right", "gripper")]
+
 def test_raiden_7d_vector_is_not_plotted_beside_its_split():
     sig = lambda d: {"dims": d, "series": [[0.0] * d]}   # noqa: E731
     robot = {"signals": {"follower_l_joint_pos_7d": sig(7), "follower_l_joint_pos": sig(6), "follower_l_gripper_pos": sig(1),
@@ -109,11 +117,3 @@ def test_raiden_7d_vector_is_not_plotted_beside_its_split():
     keys = [(p["label"], p["key"]) for p in emb.layout("policy_rollouts", robot)]
     assert ("left joints", "follower_l_joint_pos_7d") not in keys
     assert keys.count(("left joints", "follower_l_joint_pos")) == 1 and ("left joints", "follower_l_joint_cmd") in keys
-
-
-def test_aspire_sim_flange_layout_splits_position_rotation_gripper():
-    ax = emb.axes("aspire_sim", "l_joint_pos", 10, emb.ASPIRE_NAMES[:10])
-    assert [a["name"] for a in ax[:3]] == ["left_flange_x", "left_flange_y", "left_flange_z"] and ax[0]["unit"] == "m"
-    assert ax[9]["name"] == "left_fraction_open" and ax[9]["unit"] == "0–1"
-    assert [(g["arm"], g["kind"]) for g in emb.groups("aspire_sim", "r_joint_cmd", 10, emb.ASPIRE_NAMES[10:])] == \
-        [("right", "position"), ("right", "rotation"), ("right", "gripper")]

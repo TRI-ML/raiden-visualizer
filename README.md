@@ -22,6 +22,7 @@ a one-line config entry.
 | `yam_russet` | YAM (russet, 2026-04..06 mirror) | `raiden` | `yam_datasets/raw`, frozen 2026-07-01; 8 of 17 tasks duplicate Raiden episodes |
 | `policy_rollouts` | Policy rollouts | `raiden_rollouts` | `tri-yam/policy_rollouts/<run>_<step>/<task>/rollout_NNNN` (depth 1), yam-eval Vibe rollouts |
 | `eval_rollouts` | Eval rollouts | `raiden_rollouts` | `tri-yam/eval_rollouts/fe-<ts>/<run>_<step>/<Task>/rollout_NNNN` (depth 2) + the eval sessions' rollouts (`tri-yam/eval_sessions`, resolved via `recording_s3` / `tri-yam/vibe_history`) |
+| `aspire_rollouts` | ASPIRE rollouts | `vibe_history` | `tri-yam/vibe_history/<station>/<session_id>/{record.json, poster.jpg, <camera>.mp4, agentic_trace.jsonl}` — History sessions WITHOUT a raiden recording (ASPIRE System 2 / simbench + unrecorded Vibe runs); no state & action, dev-only |
 | `abc130k` | ABC-130k (train) | `yam` | `<prefix>/<task>/<episode>/episode.mcap` |
 | `abc130k_val` | ABC-130k (val) | `yam` | ABC-130k val split, same layout |
 | `xdof_zed` | YAM (xdof zed) | `yam` | vendor bucket `xdof-yam-data` (access-gated); inline subtask labels + `metadata_202507` sidecars |
