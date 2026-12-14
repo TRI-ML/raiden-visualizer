@@ -140,6 +140,8 @@
 
     <!-- Overview / landing page: dataset-wide summary -->
     <div id="overview-view" class="hidden">
+      <!-- same crumbs row as the episode header: the way back is always the first crumb -->
+      <div class="ep-crumbs"><span class="crumb link" data-go="catalog">All datasets</span></div>
       <header class="ov-header">
         <h1 id="ov-title">Dataset</h1>
         <span id="ov-origin" class="cat-fmt cat-origin" hidden></span>
@@ -232,12 +234,16 @@
     <div id="episode-view" class="hidden">
       <header id="ep-header">
         <div class="ep-heading">
-          <h1 id="ep-instruction">—</h1>
           <div class="ep-crumbs">
+            <span class="crumb link" data-go="catalog">All datasets</span>
+            <span class="crumb-sep">/</span>
+            <span id="ep-dataset" class="crumb link" data-go="overview"></span>
+            <span class="crumb-sep">/</span>
             <span id="ep-task" class="crumb"></span>
             <span class="crumb-sep">/</span>
             <span id="ep-name" class="crumb mono"></span>
           </div>
+          <h1 id="ep-instruction">—</h1>
         </div>
         <div class="ep-nav" id="ep-nav">
           <button id="ep-prev" class="ep-nav-btn" title="Previous episode (←)">◀</button>

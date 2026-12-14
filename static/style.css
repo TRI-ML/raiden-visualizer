@@ -334,8 +334,10 @@ body.catalog-mode .load-overlay { left: var(--sidebar-w, 300px); }
   gap: 20px; margin-bottom: 22px;
 }
 #ep-instruction { font-size: var(--fs-title); letter-spacing: -0.02em; line-height: 1.25; }
-.ep-crumbs { margin-top: 7px; display: flex; align-items: center; gap: 8px; font-size: var(--fs-body); }
+.ep-crumbs { margin-bottom: 8px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: var(--fs-body); }
 .crumb { color: var(--text-dim); }
+.crumb.link { cursor: pointer; color: var(--accent); }
+.crumb.link:hover { text-decoration: underline; }
 .crumb.mono { color: var(--text-faint); }
 .crumb-sep { color: var(--text-faint); }
 

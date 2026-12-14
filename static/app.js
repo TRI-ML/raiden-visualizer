@@ -199,6 +199,7 @@ async function init() {
   });
   $("#calib-head").addEventListener("click", () => $(".calib-card").classList.toggle("collapsed"));
   $("#brand-home").addEventListener("click", showCatalog);
+  document.querySelectorAll(".crumb.link").forEach((c) => c.addEventListener("click", () => (c.dataset.go === "catalog" ? showCatalog() : showOverview())));
   initTheme();
   initEnv();
   // Catalog comparison-chart metric toggle (Episodes / Hours / Tasks).
@@ -2151,6 +2152,8 @@ function renderDetail(d) {
   // instruction is a top-level field now (both sources); fall back to metadata.
   $("#ep-instruction").textContent =
     d.instruction || md.task_instruction || md.task_name || d.episode;
+  const src = (state.sources || []).find((x) => x.id === state.source);
+  $("#ep-dataset").textContent = src ? src.label : state.source;
   $("#ep-task").textContent = d.task;
   $("#ep-name").textContent = d.episode;
 
