@@ -514,7 +514,7 @@ def list_episodes(sid: str, task: str, all: bool = Query(False)):
     """The task's featured episodes (config.FEATURED_N, a stable sample) by default; ``all=1`` lists every one."""
     src = _src(sid)
     every = src.list_episodes(task)
-    eps = every if all else src.featured_episodes(task)
+    eps = every if all else src.featured_episodes(task, every)
     return {"task": task, "episodes": eps, "total": len(every), "featured": len(eps) < len(every)}
 
 

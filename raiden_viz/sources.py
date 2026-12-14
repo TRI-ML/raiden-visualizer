@@ -192,11 +192,11 @@ class Source:
         eps = s3.list_dirs(f"{self.prefix}/{task}", bucket=self.bucket)
         return sorted(eps)
 
-    def featured_episodes(self, task: str) -> list[str]:
+    def featured_episodes(self, task: str, eps: list[str] | None = None) -> list[str]:
         """The task's FEATURED episodes: a stable random sample of config.FEATURED_N (the pick is kept in a small
         JSON so it never changes between restarts and can be pre-rendered), in list order. The whole list when
-        the task is small enough."""
-        eps = self.list_episodes(task)
+        the task is small enough. ``eps`` is the task's listing when the caller already has it."""
+        eps = self.list_episodes(task) if eps is None else eps
         if len(eps) <= config.FEATURED_N:
             return eps
         key = f"featured_{self.id}_{re.sub(r'[^A-Za-z0-9_.-]', '_', task)}.json"
