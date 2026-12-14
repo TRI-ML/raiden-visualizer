@@ -746,8 +746,10 @@ class RaidenSource(Source):
             key = f"raiden_split_{re.sub(r'[^A-Za-z0-9_.-]', '_', self.prefix)}.json"
             blob = cache.get_json(key, remote=True) or {}
             out, changed = {}, False
-            for task in s3.list_dirs(self.prefix, bucket=self.bucket):
-                eps = sorted(s3.list_dirs(f"{self.prefix}/{task}", bucket=self.bucket))
+            tasks = s3.list_dirs(self.prefix, bucket=self.bucket)
+            with ThreadPoolExecutor(max_workers=16) as pool:   # one LIST per task, in parallel (was ~45 serial)
+                listings = list(pool.map(lambda t: sorted(s3.list_dirs(f"{self.prefix}/{t}", bucket=self.bucket)), tasks))
+            for task, eps in zip(tasks, listings):
                 hit = blob.get(task)
                 if hit and hit.get("n") == len(eps):
                     out[task] = hit["harvest"]
